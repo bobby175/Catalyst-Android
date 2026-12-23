@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.Catalyst" parent="android:Theme.Material.Light.NoActionBar">
+        <!-- Krem lembut tema "Candy Pastel" (juga dipakai splash screen Android 12+) -->
+        <item name="android:windowBackground">@color/brand_cream</item>
+    </style>
+</resources>

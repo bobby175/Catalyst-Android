@@ -1,0 +1,359 @@
+package com.catalyst.ai.network
+
+import android.util.Log
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.doubleOrNull
+import kotlinx.serialization.json.intOrNull
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import java.io.IOException
+import java.net.URLEncoder
+import java.util.concurrent.ConcurrentHashMap
+
+data class CryptoCoinMeta(
+    val coinId: String,
+    val symbol: String,
+    val name: String,
+    val indodaxPair: String = "${symbol.lowercase()}_idr",
+    val accentHex: Long = 0xFF8E5BD8
+)
+
+data class CryptoMarketQuote(
+    val coinId: String,
+    val symbol: String,
+    val name: String,
+    val priceIdr: Double,
+    val priceUsd: Double,
+    val change24hPct: Double,
+    val high24hIdr: Double = 0.0,
+    val low24hIdr: Double = 0.0,
+    val marketCapRank: Int = 0,
+    val sparkline7d: List<Double> = emptyList(),
+    val source: String = "CoinGecko"
+)
+
+data class MarketFetchResult(
+    val quotes: Map<String, CryptoMarketQuote>,
+    val usdToIdr: Double,
+    val source: String
+)
+
+object PopularCryptoCatalog {
+    val items: List<CryptoCoinMeta> = listOf(
+        CryptoCoinMeta("bitcoin", "BTC", "Bitcoin", "btc_idr", 0xFFF7931A),
+        CryptoCoinMeta("ethereum", "ETH", "Ethereum", "eth_idr", 0xFF627EEA),
+        CryptoCoinMeta("solana", "SOL", "Solana", "sol_idr", 0xFF9945FF),
+        CryptoCoinMeta("tether", "USDT", "Tether", "usdt_idr", 0xFF26A17B),
+        CryptoCoinMeta("binancecoin", "BNB", "BNB", "bnb_idr", 0xFFF3BA2F),
+        CryptoCoinMeta("ripple", "XRP", "XRP", "xrp_idr", 0xFF2563EB),
+        CryptoCoinMeta("dogecoin", "DOGE", "Dogecoin", "doge_idr", 0xFFC2A633),
+        CryptoCoinMeta("cardano", "ADA", "Cardano", "ada_idr", 0xFF0033AD),
+        CryptoCoinMeta("the-open-network", "TON", "Toncoin", "ton_idr", 0xFF0098EA),
+        CryptoCoinMeta("sui", "SUI", "Sui", "sui_idr", 0xFF4DA2FF),
+        CryptoCoinMeta("tron", "TRX", "TRON", "trx_idr", 0xFFEB0029),
+        CryptoCoinMeta("avalanche-2", "AVAX", "Avalanche", "avax_idr", 0xFFE84142),
+        CryptoCoinMeta("polkadot", "DOT", "Polkadot", "dot_idr", 0xFFE6007A),
+        CryptoCoinMeta("chainlink", "LINK", "Chainlink", "link_idr", 0xFF2A5ADA),
+        CryptoCoinMeta("polygon-ecosystem-token", "POL", "Polygon (POL)", "pol_idr", 0xFF8247E5),
+        CryptoCoinMeta("pepe", "PEPE", "Pepe", "pepe_idr", 0xFF16A34A),
+        CryptoCoinMeta("shiba-inu", "SHIB", "Shiba Inu", "shib_idr", 0xFFE11D48),
+        CryptoCoinMeta("litecoin", "LTC", "Litecoin", "ltc_idr", 0xFF345D9D),
+        CryptoCoinMeta("bitcoin-cash", "BCH", "Bitcoin Cash", "bch_idr", 0xFF0AC18E),
+        CryptoCoinMeta("uniswap", "UNI", "Uniswap", "uni_idr", 0xFFFF007A)
+    )
+
+    val defaultStarterIds: List<Pair<String, String>> = items.take(4).map { it.coinId to it.symbol }
+
+    fun findMeta(coinId: String, symbol: String = ""): CryptoCoinMeta? {
+        val cleanId = coinId.trim().lowercase()
+        val cleanSym = symbol.trim().uppercase()
+        return items.firstOrNull { it.coinId == cleanId }
+            ?: items.firstOrNull { cleanSym.isNotBlank() && it.symbol.equals(cleanSym, ignoreCase = true) }
+    }
+}
+
+/**
+ * Klien harga crypto 100% gratis tanpa API key:
+ * 1. CoinGecko Public API (IDR + %24j + sparkline 7H + grafik historis + pencarian)
+ * 2. Auto-fallback ke Indodax Public API (`indodax.com/api/summaries`) bila CoinGecko limit/gagal.
+ */
+class CryptoMarketClient(
+    private val http: OkHttpClient,
+    private val json: Json,
+    private val fxClient: ExchangeRateClient
+) {
+    private val quoteCache = ConcurrentHashMap<String, Pair<Long, CryptoMarketQuote>>()
+    private val chartCache = ConcurrentHashMap<String, Pair<Long, List<Double>>>()
+    @Volatile private var cachedUsdToIdr: Double = DEFAULT_USD_IDR
+
+    suspend fun fetchMarketQuotes(
+        coins: List<Pair<String, String>>,
+        forceRefresh: Boolean = false
+    ): MarketFetchResult = withContext(Dispatchers.IO) {
+        val normalized = coins
+            .map { it.first.trim().lowercase() to it.second.trim().uppercase() }
+            .filter { it.first.isNotBlank() }
+            .distinctBy { it.first }
+
+        val usdToIdr = runCatching { fxClient.fetchUsdToIdr().usdToIdr }
+            .getOrNull()?.takeIf { it > 0.0 }
+            ?.also { cachedUsdToIdr = it }
+            ?: cachedUsdToIdr
+
+        if (normalized.isEmpty()) {
+            return@withContext MarketFetchResult(emptyMap(), usdToIdr, "CoinGecko")
+        }
+
+        val now = System.currentTimeMillis()
+        if (!forceRefresh) {
+            val fromCache = normalized.mapNotNull { (id, _) ->
+                quoteCache[id]?.takeIf { now - it.first < QUOTE_CACHE_MS }?.second
+            }
+            if (fromCache.size == normalized.size) {
+                val src = fromCache.map { it.source }.distinct().joinToString(" · ")
+                return@withContext MarketFetchResult(fromCache.associateBy { it.coinId }, usdToIdr, src)
+            }
+        }
+
+        val merged = linkedMapOf<String, CryptoMarketQuote>()
+        var primaryError: Throwable? = null
+
+        val idsCsv = normalized.joinToString(",") { it.first }
+        runCatching {
+            val url = "https://api.coingecko.com/api/v3/coins/markets" +
+                "?vs_currency=idr&ids=${URLEncoder.encode(idsCsv, "UTF-8")}" +
+                "&order=market_cap_desc&per_page=100&page=1&sparkline=true&price_change_percentage=24h"
+            val raw = executeGet(url)
+            parseCoinGeckoMarkets(json, raw, usdToIdr)
+        }.onSuccess { list ->
+            list.forEach { q ->
+                merged[q.coinId] = q
+                quoteCache[q.coinId] = now to q
+            }
+        }.onFailure { err ->
+            primaryError = err
+            Log.w(LOG_TAG, "CoinGecko fallback triggered: ${err.message}")
+        }
+
+        val missing = normalized.filter { it.first !in merged }
+        if (missing.isNotEmpty()) {
+            runCatching {
+                val raw = executeGet("https://indodax.com/api/summaries")
+                parseIndodaxSummaries(json, raw, missing, usdToIdr)
+            }.onSuccess { fallbackList ->
+                fallbackList.forEach { q ->
+                    merged[q.coinId] = q
+                    quoteCache[q.coinId] = now to q
+                }
+            }.onFailure { err ->
+                if (merged.isEmpty()) {
+                    val stale = normalized.mapNotNull { quoteCache[it.first]?.second }
+                    if (stale.isNotEmpty()) {
+                        return@withContext MarketFetchResult(stale.associateBy { it.coinId }, usdToIdr, "Cache")
+                    }
+                    throw IOException(primaryError?.message ?: err.message ?: "Gagal mengambil harga crypto")
+                }
+            }
+        }
+
+        if (merged.isEmpty()) {
+            val stale = normalized.mapNotNull { quoteCache[it.first]?.second }
+            if (stale.isNotEmpty()) {
+                return@withContext MarketFetchResult(stale.associateBy { it.coinId }, usdToIdr, "Cache")
+            }
+            throw IOException(primaryError?.message ?: "Data harga crypto tidak tersedia")
+        }
+
+        val sources = merged.values.map { it.source }.distinct().joinToString(" · ")
+        MarketFetchResult(merged, usdToIdr, sources.ifBlank { "CoinGecko" })
+    }
+
+    suspend fun fetchPriceChart(coinId: String, days: String): List<Double> = withContext(Dispatchers.IO) {
+        val cleanId = coinId.trim().lowercase()
+        val key = "$cleanId|$days"
+        val now = System.currentTimeMillis()
+        chartCache[key]?.takeIf { now - it.first < CHART_CACHE_MS }?.let { return@withContext it.second }
+
+        val url = "https://api.coingecko.com/api/v3/coins/${URLEncoder.encode(cleanId, "UTF-8")}" +
+            "/market_chart?vs_currency=idr&days=${URLEncoder.encode(days, "UTF-8")}"
+        val raw = executeGet(url)
+        val points = parseCoinGeckoChart(json, raw)
+        if (points.isNotEmpty()) {
+            chartCache[key] = now to points
+        }
+        points
+    }
+
+    suspend fun searchCoins(query: String): List<CryptoCoinMeta> = withContext(Dispatchers.IO) {
+        val clean = query.trim()
+        val localMatches = if (clean.isBlank()) {
+            PopularCryptoCatalog.items
+        } else {
+            PopularCryptoCatalog.items.filter {
+                it.name.contains(clean, ignoreCase = true) ||
+                    it.symbol.contains(clean, ignoreCase = true) ||
+                    it.coinId.contains(clean, ignoreCase = true)
+            }
+        }
+        if (clean.length < 2) return@withContext localMatches
+
+        val remoteMatches = runCatching {
+            val url = "https://api.coingecko.com/api/v3/search?query=${URLEncoder.encode(clean, "UTF-8")}"
+            parseCoinGeckoSearch(json, executeGet(url))
+        }.getOrDefault(emptyList())
+
+        (localMatches + remoteMatches).distinctBy { it.coinId }.take(30)
+    }
+
+    private fun executeGet(url: String): String {
+        val req = Request.Builder()
+            .url(url)
+            .header("Accept", "application/json")
+            .header("User-Agent", "CatalystAndroid/1.1")
+            .get()
+            .build()
+        http.newCall(req).execute().use { resp ->
+            val text = resp.body?.string().orEmpty()
+            if (!resp.isSuccessful) {
+                val hint = if (resp.code == 429) "Batas request API tercapai" else "HTTP ${resp.code}"
+                throw IOException(hint)
+            }
+            return text
+        }
+    }
+
+    companion object {
+        private const val LOG_TAG = "CatalystCrypto"
+        private const val QUOTE_CACHE_MS = 60_000L
+        private const val CHART_CACHE_MS = 180_000L
+        private const val DEFAULT_USD_IDR = 16_000.0
+
+        fun parseCoinGeckoMarkets(json: Json, text: String, usdToIdr: Double): List<CryptoMarketQuote> {
+            val arr = runCatching { json.parseToJsonElement(text).jsonArray }.getOrNull() ?: return emptyList()
+            val fx = if (usdToIdr > 0.0) usdToIdr else DEFAULT_USD_IDR
+            return arr.mapNotNull { el ->
+                val obj = el as? JsonObject ?: return@mapNotNull null
+                val coinId = obj["id"]?.jsonPrimitive?.content?.trim()?.lowercase().orEmpty()
+                val symbol = obj["symbol"]?.jsonPrimitive?.content?.trim()?.uppercase().orEmpty()
+                val name = obj["name"]?.jsonPrimitive?.content?.trim().orEmpty()
+                val priceIdr = obj["current_price"]?.jsonPrimitive?.doubleOrNull ?: 0.0
+                if (coinId.isBlank() || priceIdr <= 0.0) return@mapNotNull null
+
+                val change24h = obj["price_change_percentage_24h"]?.jsonPrimitive?.doubleOrNull ?: 0.0
+                val high24h = obj["high_24h"]?.jsonPrimitive?.doubleOrNull ?: priceIdr
+                val low24h = obj["low_24h"]?.jsonPrimitive?.doubleOrNull ?: priceIdr
+                val rank = obj["market_cap_rank"]?.jsonPrimitive?.intOrNull ?: 0
+
+                val sparkRaw = (obj["sparkline_in_7d"] as? JsonObject)
+                    ?.get("price")
+                    ?.let { it as? JsonArray }
+                    ?.mapNotNull { pt -> pt.jsonPrimitive.doubleOrNull?.takeIf { it.isFinite() && it > 0.0 } }
+                    .orEmpty()
+                val sparkSampled = downsamplePoints(sparkRaw, 28)
+
+                CryptoMarketQuote(
+                    coinId = coinId,
+                    symbol = symbol,
+                    name = name.ifBlank { symbol },
+                    priceIdr = priceIdr,
+                    priceUsd = priceIdr / fx,
+                    change24hPct = change24h,
+                    high24hIdr = high24h,
+                    low24hIdr = low24h,
+                    marketCapRank = rank,
+                    sparkline7d = sparkSampled,
+                    source = "CoinGecko"
+                )
+            }
+        }
+
+        fun parseIndodaxSummaries(
+            json: Json,
+            text: String,
+            requestedCoins: List<Pair<String, String>>,
+            usdToIdr: Double
+        ): List<CryptoMarketQuote> {
+            val root = runCatching { json.parseToJsonElement(text).jsonObject }.getOrNull() ?: return emptyList()
+            val tickers = root["tickers"] as? JsonObject ?: return emptyList()
+            val prices24h = root["prices_24h"] as? JsonObject
+            val fx = if (usdToIdr > 0.0) usdToIdr else DEFAULT_USD_IDR
+
+            return requestedCoins.mapNotNull { (coinId, rawSymbol) ->
+                val meta = PopularCryptoCatalog.findMeta(coinId, rawSymbol)
+                val symbol = rawSymbol.ifBlank { meta?.symbol.orEmpty() }.uppercase()
+                if (symbol.isBlank()) return@mapNotNull null
+
+                val pairKey = meta?.indodaxPair ?: "${symbol.lowercase()}_idr"
+                val ticker = tickers[pairKey] as? JsonObject ?: return@mapNotNull null
+                val last = ticker["last"]?.jsonPrimitive?.content?.toDoubleOrNull() ?: 0.0
+                if (last <= 0.0) return@mapNotNull null
+
+                val high = ticker["high"]?.jsonPrimitive?.content?.toDoubleOrNull() ?: last
+                val low = ticker["low"]?.jsonPrimitive?.content?.toDoubleOrNull() ?: last
+                val prevKey = "${symbol.lowercase()}idr"
+                val prev24h = prices24h?.get(prevKey)?.jsonPrimitive?.content?.toDoubleOrNull() ?: 0.0
+                val changePct = if (prev24h > 0.0) ((last - prev24h) / prev24h) * 100.0 else 0.0
+
+                CryptoMarketQuote(
+                    coinId = coinId,
+                    symbol = symbol,
+                    name = meta?.name ?: ticker["name"]?.jsonPrimitive?.content ?: symbol,
+                    priceIdr = last,
+                    priceUsd = last / fx,
+                    change24hPct = changePct,
+                    high24hIdr = high,
+                    low24hIdr = low,
+                    marketCapRank = 0,
+                    sparkline7d = emptyList(),
+                    source = "Indodax"
+                )
+            }
+        }
+
+        fun parseCoinGeckoChart(json: Json, text: String): List<Double> {
+            val root = runCatching { json.parseToJsonElement(text).jsonObject }.getOrNull() ?: return emptyList()
+            val prices = root["prices"] as? JsonArray ?: return emptyList()
+            val raw = prices.mapNotNull { pt ->
+                val tuple = pt as? JsonArray ?: return@mapNotNull null
+                tuple.getOrNull(1)?.jsonPrimitive?.doubleOrNull?.takeIf { it.isFinite() && it > 0.0 }
+            }
+            return downsamplePoints(raw, 60)
+        }
+
+        fun parseCoinGeckoSearch(json: Json, text: String): List<CryptoCoinMeta> {
+            val root = runCatching { json.parseToJsonElement(text).jsonObject }.getOrNull() ?: return emptyList()
+            val coins = root["coins"] as? JsonArray ?: return emptyList()
+            return coins.take(20).mapNotNull { el ->
+                val obj = el as? JsonObject ?: return@mapNotNull null
+                val id = obj["id"]?.jsonPrimitive?.content?.trim()?.lowercase().orEmpty()
+                val sym = obj["symbol"]?.jsonPrimitive?.content?.trim()?.uppercase().orEmpty()
+                val name = obj["name"]?.jsonPrimitive?.content?.trim().orEmpty()
+                if (id.isBlank() || sym.isBlank() || name.isBlank()) return@mapNotNull null
+                val known = PopularCryptoCatalog.findMeta(id, sym)
+                CryptoCoinMeta(
+                    coinId = id,
+                    symbol = sym,
+                    name = name,
+                    indodaxPair = known?.indodaxPair ?: "${sym.lowercase()}_idr",
+                    accentHex = known?.accentHex ?: 0xFF8E5BD8
+                )
+            }
+        }
+
+        fun downsamplePoints(points: List<Double>, maxPoints: Int): List<Double> {
+            if (points.size <= maxPoints || maxPoints < 2) return points
+            val step = (points.size - 1).toDouble() / (maxPoints - 1).toDouble()
+            return (0 until maxPoints).map { idx ->
+                val srcIdx = (idx * step).toInt().coerceIn(0, points.lastIndex)
+                points[srcIdx]
+            }
+        }
+    }
+}

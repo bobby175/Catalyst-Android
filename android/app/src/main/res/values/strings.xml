@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Catalyst</string>
+    <string name="share_target_label">Scan ke Catalyst</string>
+    <string name="widget_desc_dashboard">Ringkasan saldo, pemasukan/pengeluaran, dan shortcut catat cepat.</string>
+    <string name="widget_desc_wallet">Daftar saldo akun penyimpanan dana (BCA, Mandiri, DANA, GoPay, Tunai, dll).</string>
+    <string name="widget_desc_quick">Tombol cepat Suara AI, Scan Struk, Manual, dan Pindah Saldo.</string>
+    <string name="widget_desc_money">Pantau progress Budget Bulanan dan Goal Tabungan langsung dari layar utama.</string>
+    <string name="widget_desc_debt">Ringkasan Hutang Saya dan Hutang Orang ke Kita yang belum lunas.</string>
+</resources>

@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="black">#FF000000</color>
+    <color name="white">#FFFFFFFF</color>
+    <color name="brand_cream">#FFFFF7FA</color>
+
+    <color name="widget_bg">#FFFFFFFF</color>
+    <color name="widget_card_bg">#FFFFF7FA</color>
+    <color name="widget_pill_bg">#FFFBEAF2</color>
+    <color name="widget_border">#FFF0DCE7</color>
+    <color name="widget_text_primary">#FF3D2A3F</color>
+    <color name="widget_text_secondary">#FF7A5C72</color>
+    <color name="widget_rose_bg">#FFFFE4E6</color>
+    <color name="widget_rose_fg">#FFBE123C</color>
+    <color name="widget_emerald_bg">#FFD1FAE5</color>
+    <color name="widget_emerald_fg">#FF047857</color>
+    <color name="widget_berry">#FFC9367A</color>
+    <color name="widget_orchid">#FFA04FD6</color>
+</resources>

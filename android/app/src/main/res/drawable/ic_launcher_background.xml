@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Adaptive icon background: gradient brand berry → orchid → periwinkle dengan aksen -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <path android:pathData="M0,0 L108,0 L108,108 L0,108 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:startX="4" android:startY="0"
+                android:endX="104" android:endY="108"
+                android:type="linear">
+                <item android:offset="0.0" android:color="#FFD63F86" />
+                <item android:offset="0.55" android:color="#FFA04FD6" />
+                <item android:offset="1.0" android:color="#FF6F5BEA" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Aksen lingkaran besar (glow) -->
+    <path
+        android:pathData="M90,22 m-40,0 a40,40 0 1,0 80,0 a40,40 0 1,0 -80,0"
+        android:fillColor="#FFFFFF"
+        android:fillAlpha="0.08" />
+    <path
+        android:pathData="M18,96 m-30,0 a30,30 0 1,0 60,0 a30,30 0 1,0 -60,0"
+        android:fillColor="#FFFFFF"
+        android:fillAlpha="0.06" />
+</vector>

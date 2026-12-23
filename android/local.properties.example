@@ -1,0 +1,16 @@
+# Salin file ini menjadi local.properties dan isi nilainya.
+# JANGAN commit local.properties (sudah ada di .gitignore).
+
+# Path SDK Android di mesin kamu
+sdk.dir=C:\\Users\\<username>\\AppData\\Local\\Android\\Sdk
+
+# Catatan keamanan: GEMINI_API_KEY, WEBHOOK_URL, dan WEBHOOK_SECRET tidak lagi di-inject ke APK.
+# Masukkan kredensial tersebut langsung di dalam aplikasi (Pengaturan) atau lewat Impor Config JSON.
+
+# Kredensial signing rilis (opsional).
+# Kalau dikosongkan, build release tetap jalan tapi APK-nya UNSIGNED.
+# Isi semuanya untuk menghasilkan APK release ter-tandatangan.
+RELEASE_STORE_FILE=release.keystore
+RELEASE_STORE_PASSWORD=
+RELEASE_KEY_ALIAS=catatkeuangan
+RELEASE_KEY_PASSWORD=

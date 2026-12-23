@@ -1,0 +1,33 @@
+# Android & Gradle
+**/.gradle/
+**/.kotlin/
+**/build/
+**/local.properties
+**/.idea/
+android/captures/
+android/.cxx/
+*.iml
+*.apk
+*.aab
+*.zip
+*.keystore
+*.jks
+*.p12
+
+# Secrets
+.env
+.env.*
+*.secret
+
+# Build / tooling logs & artifacts
+build.log
+compile.log
+*.log
+
+# IDE & tooling
+.idea/
+.vscode/
+.kiro/
+
+# Separate git repository (web PWA + Vercel deploy at bobby175/Dashboard)
+web-dashboard/

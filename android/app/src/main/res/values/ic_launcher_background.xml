@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Berry (warna awal gradient brand). Adaptive icon background harus solid color
+         atau drawable; gradient-nya ada di drawable/ic_launcher_background.xml. -->
+    <color name="ic_launcher_background">#D63F86</color>
+</resources>

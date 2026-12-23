@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Static composite icon untuk Android < 8.0 (pre-adaptive).
+  Layer 1: gradient background (full bounds)
+  Layer 2: foreground vector di-inset agar mirip preview adaptive icon
+-->
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:drawable="@drawable/ic_launcher_background" />
+    <item
+        android:drawable="@drawable/ic_launcher_foreground"
+        android:left="-16dp"
+        android:top="-16dp"
+        android:right="-16dp"
+        android:bottom="-16dp" />
+</layer-list>

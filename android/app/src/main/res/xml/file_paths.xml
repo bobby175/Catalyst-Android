@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<paths>
+    <cache-path name="config" path="config/" />
+    <cache-path name="exports" path="exports/" />
+    <cache-path name="scan_tmp" path="scan_tmp/" />
+    <cache-path name="updates" path="updates/" />
+</paths>
