@@ -995,7 +995,7 @@ private fun AccountStrip(
         } else {
             LazyRow(
                 contentPadding = PaddingValues(horizontal = 20.dp),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                horizontalArrangement = Arrangement.spacedBy(11.dp)
             ) {
                 items(accounts, key = { it.akun }) { ab ->
                     AccountCard(
@@ -1023,150 +1023,164 @@ private fun AccountCard(
     val style = styleForAccount(ab.akun)
     val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
     val ratio = if (ab.saldo > 0.0 && totalPositive > 0.0) {
-        (ab.saldo / totalPositive).toFloat().coerceIn(0.03f, 1f)
+        (ab.saldo / totalPositive).toFloat().coerceIn(0.06f, 1f)
     } else {
         0f
     }
 
-    // Ambil warna latar asli dari PNG logo bank agar warna kartu dompet menyatu mulus dengan logo
+    val isVaultPrimary = (vaultBadge?.pocketCount ?: 0) >= 3 ||
+        style.logoKey.equals("krom", ignoreCase = true)
+
     val sampledBg = remember(ab.akun) { sampleAccountLogoBackground(ctx, ab.akun) }
     val isWhiteBrandLogo = sampledBg != null && sampledBg.first.luminance() > 0.92f
     val isBrandColorCard = sampledBg != null && !isWhiteBrandLogo
 
-    val cardBgBrush: Brush? = when {
-        isBrandColorCard -> Brush.horizontalGradient(listOf(sampledBg!!.first, sampledBg.second))
-        isWhiteBrandLogo -> null
-        else -> if (isDark) {
-            Brush.linearGradient(listOf(style.tint.copy(alpha = 0.24f), style.tint.copy(alpha = 0.12f)))
-        } else {
-            Brush.linearGradient(listOf(style.background, style.background.copy(alpha = 0.72f)))
-        }
+    val primaryGradient = if (style.logoKey.equals("krom", ignoreCase = true)) {
+        listOf(Color(0xFF6A4FE0), Color(0xFF421C94))
+    } else {
+        listOf(style.gradientStart, style.gradientEnd)
     }
 
-    val isLightBgCard = when {
-        isBrandColorCard -> sampledBg!!.first.luminance() > 0.42f
-        isWhiteBrandLogo -> true
-        else -> !isDark
+    val cardBrush: Brush = when {
+        isVaultPrimary -> Brush.linearGradient(primaryGradient)
+        isBrandColorCard -> Brush.verticalGradient(
+            listOf(
+                sampledBg!!.first.copy(alpha = if (isDark) 0.34f else 0.16f),
+                sampledBg.second.copy(alpha = if (isDark) 0.18f else 0.05f)
+            )
+        )
+        isWhiteBrandLogo -> Brush.verticalGradient(
+            listOf(
+                if (isDark) MaterialTheme.colorScheme.surface else Color.White,
+                if (isDark) MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f) else Color(0xFFF6F7FB)
+            )
+        )
+        else -> Brush.verticalGradient(
+            listOf(
+                if (isDark) style.tint.copy(alpha = 0.28f) else style.background.copy(alpha = 0.92f),
+                if (isDark) style.tint.copy(alpha = 0.12f) else style.background.copy(alpha = 0.42f)
+            )
+        )
     }
 
     val containerColor = when {
-        isBrandColorCard -> sampledBg!!.first
-        isWhiteBrandLogo -> Color.White
+        isVaultPrimary -> primaryGradient.first()
         isDark -> MaterialTheme.colorScheme.surface
-        else -> style.background
+        else -> Color.White
+    }
+
+    val useLightText = isVaultPrimary || isDark
+    val nameColor = if (useLightText) Color.White.copy(alpha = 0.94f) else Color(0xFF374151)
+    val amountColor = when {
+        ab.saldo < 0.0 -> if (useLightText) Color(0xFFFECACA) else Rose700
+        useLightText -> Color.White
+        else -> Color(0xFF111827)
     }
     val borderColor = when {
-        isBrandColorCard -> if (isLightBgCard) Color.Black.copy(alpha = 0.08f) else Color.White.copy(alpha = 0.16f)
-        isWhiteBrandLogo -> MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.75f)
-        else -> style.tint.copy(alpha = if (isDark) 0.34f else 0.22f)
+        isVaultPrimary -> Color.White.copy(alpha = 0.22f)
+        isBrandColorCard -> style.tint.copy(alpha = if (isDark) 0.36f else 0.18f)
+        isWhiteBrandLogo -> MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
+        else -> style.tint.copy(alpha = if (isDark) 0.32f else 0.20f)
     }
-    val nameColor = when {
-        isBrandColorCard && !isLightBgCard -> Color.White.copy(alpha = 0.90f)
-        isBrandColorCard -> Color(0xFF1F1629).copy(alpha = 0.80f)
-        isWhiteBrandLogo -> Color(0xFF3D2A3F)
-        else -> MaterialTheme.colorScheme.onSurface
+    val badgeBg = if (isVaultPrimary) {
+        Color.White.copy(alpha = 0.20f)
+    } else {
+        style.tint.copy(alpha = if (isDark) 0.26f else 0.13f)
     }
-    val amountColor = when {
-        isBrandColorCard && !isLightBgCard -> if (ab.saldo < 0) Color(0xFFFECACA) else Color.White
-        isBrandColorCard -> if (ab.saldo < 0) Color(0xFF9F1239) else Color(0xFF1F1629)
-        isWhiteBrandLogo -> if (ab.saldo < 0) Rose700 else Color(0xFF1F1629)
-        else -> if (ab.saldo < 0) Rose700 else MaterialTheme.colorScheme.onSurface
-    }
-    val vaultBg = when {
-        isBrandColorCard && !isLightBgCard -> Color.White.copy(alpha = 0.22f)
-        isBrandColorCard -> Color.Black.copy(alpha = 0.10f)
-        else -> style.tint.copy(alpha = 0.14f)
-    }
-    val vaultFg = when {
-        isBrandColorCard && !isLightBgCard -> Color.White
-        isBrandColorCard -> Color(0xFF1F1629)
-        else -> style.tint
-    }
-    val barColor = when {
-        isBrandColorCard && !isLightBgCard -> Color.White
-        isBrandColorCard -> Color(0xFF1F1629).copy(alpha = 0.72f)
-        else -> style.tint.copy(alpha = 0.88f)
-    }
-    val barTrack = when {
-        isBrandColorCard && !isLightBgCard -> Color.White.copy(alpha = 0.28f)
-        isBrandColorCard -> Color.Black.copy(alpha = 0.14f)
-        isWhiteBrandLogo -> Color(0xFFE5E7EB)
-        else -> style.tint.copy(alpha = if (isDark) 0.22f else 0.16f)
+    val badgeFg = if (isVaultPrimary) Color.White.copy(alpha = 0.95f) else style.tint
+    val barColor = if (isVaultPrimary) Color.White.copy(alpha = 0.85f) else style.tint
+    val barTrack = if (isVaultPrimary) {
+        Color.White.copy(alpha = 0.22f)
+    } else {
+        style.tint.copy(alpha = if (isDark) 0.22f else 0.16f)
     }
 
     Card(
-        modifier = Modifier.width(176.dp),
+        modifier = Modifier
+            .width(164.dp)
+            .height(104.dp),
         shape = RoundedCornerShape(16.dp),
         colors = CardDefaults.cardColors(containerColor = containerColor),
         border = BorderStroke(1.dp, borderColor),
-        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
+        elevation = CardDefaults.cardElevation(
+            defaultElevation = if (isVaultPrimary) 4.dp else if (isDark) 0.dp else 1.dp
+        ),
         onClick = onClick
     ) {
-        Column(
+        Box(
             modifier = Modifier
-                .fillMaxWidth()
-                .then(if (cardBgBrush != null) Modifier.background(cardBgBrush) else Modifier)
-                .padding(start = 11.dp, end = 11.dp, top = 11.dp, bottom = 9.dp)
+                .fillMaxSize()
+                .background(cardBrush)
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.SpaceBetween
             ) {
-                AccountLogoBadge(
-                    accountName = ab.akun,
-                    size = 36.dp,
-                    cornerRadius = 11.dp,
-                    seamless = true
-                )
-                Spacer(Modifier.width(10.dp))
-                Column(Modifier.weight(1f)) {
-                    Text(
-                        ab.akun,
-                        style = MaterialTheme.typography.labelLarge.copy(fontSize = 13.sp, lineHeight = 16.sp),
-                        fontWeight = FontWeight.SemiBold,
-                        color = nameColor,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    AccountLogoBadge(
+                        accountName = ab.akun,
+                        size = 32.dp,
+                        cornerRadius = 9.dp,
+                        seamless = isVaultPrimary
                     )
-                    Spacer(Modifier.height(1.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        Text(
+                            text = ab.akun,
+                            style = MaterialTheme.typography.labelLarge.copy(fontSize = 12.5.sp, lineHeight = 15.sp),
+                            fontWeight = FontWeight.SemiBold,
+                            color = nameColor,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        if (vaultBadge != null && vaultBadge.hasVault) {
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(5.dp))
+                                    .background(badgeBg)
+                                    .padding(horizontal = 5.dp, vertical = 1.dp)
+                            ) {
+                                Text(
+                                    text = "🏦 ${vaultBadge.shortLabel()}",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp, lineHeight = 11.sp),
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = badgeFg,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+                }
+
+                Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
                     Text(
-                        if (hideBalance) "Rp ••••••" else formatRupiah(ab.saldo),
-                        style = MaterialTheme.typography.titleSmall.copy(fontSize = 13.5.sp, lineHeight = 17.sp),
-                        fontWeight = FontWeight.Bold,
+                        text = if (hideBalance) "Rp ••••••" else formatRupiah(ab.saldo),
+                        style = MaterialTheme.typography.titleSmall.copy(fontSize = 14.5.sp, lineHeight = 18.sp),
+                        fontWeight = FontWeight.ExtraBold,
                         color = amountColor,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
-                    if (vaultBadge != null && vaultBadge.hasVault) {
-                        Spacer(Modifier.height(2.dp))
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(6.dp))
-                                .background(vaultBg)
-                                .padding(horizontal = 5.dp, vertical = 1.dp)
-                        ) {
-                            Text(
-                                "🏦 ${vaultBadge.shortLabel()}",
-                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
-                                fontWeight = FontWeight.SemiBold,
-                                color = vaultFg,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                    }
+                    LinearProgressIndicator(
+                        progress = { ratio },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(3.dp)
+                            .clip(RoundedCornerShape(99.dp)),
+                        color = barColor,
+                        trackColor = barTrack
+                    )
                 }
             }
-            Spacer(Modifier.height(9.dp))
-            LinearProgressIndicator(
-                progress = { ratio },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(3.dp)
-                    .clip(RoundedCornerShape(2.dp)),
-                color = barColor,
-                trackColor = barTrack
-            )
         }
     }
 }
