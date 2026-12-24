@@ -996,7 +996,7 @@ private fun AccountStrip(
             }
         } else {
             BoxWithConstraints(Modifier.fillMaxWidth()) {
-                val cardWidth = ((maxWidth - 40.dp - 16.dp) / 3.12f).coerceIn(104.dp, 132.dp)
+                val cardWidth = ((maxWidth - 40.dp - 16.dp) / 3.12f).coerceIn(106.dp, 128.dp)
                 LazyRow(
                     contentPadding = PaddingValues(horizontal = 20.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -1104,6 +1104,18 @@ private fun AccountCard(
         style.tint.copy(alpha = if (isDark) 0.22f else 0.16f)
     }
 
+    val nameLen = ab.akun.trim().length
+    val nameFontSize = when {
+        nameLen >= 13 -> 9.sp
+        nameLen >= 10 -> 10.sp
+        nameLen >= 8 -> 10.5.sp
+        else -> 11.5.sp
+    }
+    val compactVaultLabel = remember(vaultBadge) {
+        vaultBadge?.takeIf { it.hasVault }?.shortLabel()
+            ?.replace("Kantong", "Kt")
+            ?.replace("Deposito", "Dep")
+    }
     val amountText = if (hideBalance) "Rp ••••" else formatRupiah(ab.saldo)
     val amountFontSize = when {
         amountText.length >= 14 -> 10.5.sp
@@ -1114,8 +1126,8 @@ private fun AccountCard(
     Card(
         modifier = Modifier
             .width(cardWidth)
-            .height(104.dp),
-        shape = RoundedCornerShape(15.dp),
+            .height(78.dp),
+        shape = RoundedCornerShape(14.dp),
         colors = CardDefaults.cardColors(containerColor = containerColor),
         border = BorderStroke(1.dp, borderColor),
         elevation = CardDefaults.cardElevation(
@@ -1131,58 +1143,64 @@ private fun AccountCard(
             Column(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(horizontal = 10.dp, vertical = 9.dp),
+                    .padding(horizontal = 9.dp, vertical = 7.dp),
                 verticalArrangement = Arrangement.SpaceBetween
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
                     AccountLogoBadge(
                         accountName = ab.akun,
-                        size = 26.dp,
-                        cornerRadius = 8.dp,
+                        size = 24.dp,
+                        cornerRadius = 7.dp,
                         seamless = isVaultPrimary
                     )
-                    if (vaultBadge != null && vaultBadge.hasVault) {
-                        Spacer(Modifier.width(4.dp))
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(5.dp))
-                                .background(badgeBg)
-                                .padding(horizontal = 4.dp, vertical = 1.dp)
-                        ) {
-                            Text(
-                                text = vaultBadge.shortLabel(),
-                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 8.5.sp, lineHeight = 10.sp),
-                                fontWeight = FontWeight.SemiBold,
-                                color = badgeFg,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
+                    Spacer(Modifier.width(6.dp))
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(1.dp)
+                    ) {
+                        Text(
+                            text = ab.akun,
+                            style = MaterialTheme.typography.labelMedium.copy(
+                                fontSize = nameFontSize,
+                                lineHeight = (nameFontSize.value + 2f).sp
+                            ),
+                            fontWeight = FontWeight.Bold,
+                            color = nameColor,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        if (!compactVaultLabel.isNullOrBlank()) {
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(4.dp))
+                                    .background(badgeBg)
+                                    .padding(horizontal = 4.dp, vertical = 0.5.dp)
+                            ) {
+                                Text(
+                                    text = compactVaultLabel,
+                                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 8.sp, lineHeight = 9.5.sp),
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = badgeFg,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
                         }
                     }
                 }
 
-                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text(
-                        text = ab.akun,
-                        style = MaterialTheme.typography.labelMedium.copy(fontSize = 11.5.sp, lineHeight = 14.sp),
-                        fontWeight = FontWeight.SemiBold,
-                        color = nameColor,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text(
                         text = amountText,
-                        style = MaterialTheme.typography.titleSmall.copy(fontSize = amountFontSize, lineHeight = 16.sp),
+                        style = MaterialTheme.typography.titleSmall.copy(fontSize = amountFontSize, lineHeight = 15.sp),
                         fontWeight = FontWeight.ExtraBold,
                         color = amountColor,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
-                    Spacer(Modifier.height(2.dp))
                     LinearProgressIndicator(
                         progress = { ratio },
                         modifier = Modifier
