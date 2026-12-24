@@ -165,13 +165,12 @@ private fun Gate() {
 
     when {
         locked -> {
-            // Coba biometric dulu kalau aktif, dan sediakan tombol ulang di keypad LockScreen
+            // Coba biometric dulu kalau aktif
             val activity = ctx as? FragmentActivity
-            val canUseBiometric = settings.biometricEnabled &&
-                activity != null &&
-                com.catalyst.ai.security.BiometricHelper.canAuthenticate(ctx)
-            val triggerBiometric: () -> Unit = {
-                if (canUseBiometric && activity != null) {
+            LaunchedEffect(locked) {
+                val s = container.settingsRepository.get()
+                if (s.biometricEnabled && activity != null &&
+                    com.catalyst.ai.security.BiometricHelper.canAuthenticate(ctx)) {
                     com.catalyst.ai.security.BiometricHelper.prompt(
                         activity = activity,
                         title = "Buka Catalyst",
@@ -183,20 +182,14 @@ private fun Gate() {
                     )
                 }
             }
-            LaunchedEffect(locked) {
-                if (canUseBiometric) triggerBiometric()
-            }
-            LockScreen(
-                onBiometricClick = if (canUseBiometric) triggerBiometric else null,
-                onPinComplete = { entered ->
-                    val ok = container.settingsRepository.verifyPin(entered)
-                    if (ok) {
-                        session.markUnlocked()
-                        locked = false
-                    }
-                    ok
+            LockScreen(onPinComplete = { entered ->
+                val ok = container.settingsRepository.verifyPin(entered)
+                if (ok) {
+                    session.markUnlocked()
+                    locked = false
                 }
-            )
+                ok
+            })
         }
         !settings.isReadyToUse -> {
             var showQrScan by remember { mutableStateOf(false) }

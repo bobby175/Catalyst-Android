@@ -6,13 +6,16 @@ import android.content.Context
 import android.content.Intent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -45,6 +48,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.Backspace
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Check
@@ -100,6 +104,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
@@ -1513,18 +1518,26 @@ private fun SecuritySectionContent(
     }
     AnimatedVisibility(visible = pinEnabled) {
         Column {
-            Spacer(Modifier.height(10.dp))
+            Spacer(Modifier.height(12.dp))
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
+            Spacer(Modifier.height(12.dp))
             Text(
                 "Kunci otomatis setelah",
                 style = MaterialTheme.typography.labelMedium,
-                fontWeight = FontWeight.SemiBold
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
             )
-            Spacer(Modifier.height(6.dp))
+            Spacer(Modifier.height(8.dp))
             AutoLockChips(selected = autoLockMinutes, onChange = onChangeAutoLock)
-            Spacer(Modifier.height(10.dp))
+            Spacer(Modifier.height(12.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Text("Sidik Jari / Wajah", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Medium)
+                    Text(
+                        "Buka cepat dengan biometrik perangkat",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                 }
                 Switch(
                     checked = biometricEnabled,
@@ -1532,8 +1545,16 @@ private fun SecuritySectionContent(
                     colors = clearSwitchColors()
                 )
             }
-            TextButton(onClick = onChangePin, contentPadding = PaddingValues(0.dp)) {
-                Text("Ganti PIN")
+            Spacer(Modifier.height(10.dp))
+            OutlinedButton(
+                onClick = onChangePin,
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(14.dp),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+            ) {
+                Icon(Icons.Default.Key, null, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(8.dp))
+                Text("Ganti PIN 6 Digit", fontWeight = FontWeight.SemiBold)
             }
         }
     }
@@ -1584,54 +1605,34 @@ private fun PinSetupDialog(
     onDismiss: () -> Unit,
     onConfirm: (String) -> Unit
 ) {
-    var pin1 by remember { mutableStateOf("") }
-    var pin2 by remember { mutableStateOf("") }
-    var error by remember { mutableStateOf<String?>(null) }
+    var step by remember { mutableStateOf(0) } // 0 = buat PIN baru, 1 = konfirmasi PIN
+    var firstPin by remember { mutableStateOf("") }
 
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(title) },
-        text = {
-            Column {
-                Text(description, style = MaterialTheme.typography.bodySmall)
-                Spacer(Modifier.height(12.dp))
-                OutlinedTextField(
-                    value = pin1,
-                    onValueChange = { pin1 = it.filter { c -> c.isDigit() }.take(6); error = null },
-                    label = { Text("PIN baru (6 digit)") },
-                    singleLine = true,
-                    visualTransformation = PasswordVisualTransformation(),
-                    keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
-                        keyboardType = androidx.compose.ui.text.input.KeyboardType.NumberPassword
-                    )
-                )
-                Spacer(Modifier.height(8.dp))
-                OutlinedTextField(
-                    value = pin2,
-                    onValueChange = { pin2 = it.filter { c -> c.isDigit() }.take(6); error = null },
-                    label = { Text("Konfirmasi PIN") },
-                    singleLine = true,
-                    visualTransformation = PasswordVisualTransformation(),
-                    keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
-                        keyboardType = androidx.compose.ui.text.input.KeyboardType.NumberPassword
-                    )
-                )
-                error?.let {
-                    Spacer(Modifier.height(8.dp))
-                    Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.labelSmall)
+    PinFlowBottomSheet(
+        title = if (step == 0) title else "Konfirmasi PIN",
+        description = if (step == 0) description else "Masukkan ulang 6 digit PIN baru untuk memastikan cocok.",
+        stepIndex = step,
+        totalSteps = 2,
+        allowBack = step > 0,
+        onBack = {
+            step = 0
+            firstPin = ""
+        },
+        onDismiss = onDismiss,
+        onPinSubmitted = { entered ->
+            if (step == 0) {
+                firstPin = entered
+                step = 1
+                null
+            } else {
+                if (entered == firstPin) {
+                    onConfirm(firstPin)
+                    null
+                } else {
+                    "PIN tidak cocok, silakan ulangi"
                 }
             }
-        },
-        confirmButton = {
-            TextButton(onClick = {
-                error = when {
-                    pin1.length != 6 -> "PIN harus 6 digit"
-                    pin1 != pin2 -> "PIN tidak cocok"
-                    else -> { onConfirm(pin1); null }
-                }
-            }) { Text("Simpan") }
-        },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Batal") } }
+        }
     )
 }
 
@@ -1641,65 +1642,57 @@ private fun PinChangeDialog(
     onDismiss: () -> Unit,
     onConfirm: (String) -> Unit
 ) {
-    var oldPin by remember { mutableStateOf("") }
-    var pin1 by remember { mutableStateOf("") }
-    var pin2 by remember { mutableStateOf("") }
-    var error by remember { mutableStateOf<String?>(null) }
+    var step by remember { mutableStateOf(0) } // 0 = PIN lama, 1 = PIN baru, 2 = konfirmasi PIN baru
+    var newPin by remember { mutableStateOf("") }
 
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("Ganti PIN") },
-        text = {
-            Column {
-                OutlinedTextField(
-                    value = oldPin,
-                    onValueChange = { oldPin = it.filter { c -> c.isDigit() }.take(6); error = null },
-                    label = { Text("PIN saat ini") },
-                    singleLine = true,
-                    visualTransformation = PasswordVisualTransformation(),
-                    keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
-                        keyboardType = androidx.compose.ui.text.input.KeyboardType.NumberPassword
-                    )
-                )
-                Spacer(Modifier.height(8.dp))
-                OutlinedTextField(
-                    value = pin1,
-                    onValueChange = { pin1 = it.filter { c -> c.isDigit() }.take(6); error = null },
-                    label = { Text("PIN baru (6 digit)") },
-                    singleLine = true,
-                    visualTransformation = PasswordVisualTransformation(),
-                    keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
-                        keyboardType = androidx.compose.ui.text.input.KeyboardType.NumberPassword
-                    )
-                )
-                Spacer(Modifier.height(8.dp))
-                OutlinedTextField(
-                    value = pin2,
-                    onValueChange = { pin2 = it.filter { c -> c.isDigit() }.take(6); error = null },
-                    label = { Text("Konfirmasi PIN baru") },
-                    singleLine = true,
-                    visualTransformation = PasswordVisualTransformation(),
-                    keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
-                        keyboardType = androidx.compose.ui.text.input.KeyboardType.NumberPassword
-                    )
-                )
-                error?.let {
-                    Spacer(Modifier.height(8.dp))
-                    Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.labelSmall)
-                }
+    val stepTitle = when (step) {
+        0 -> "PIN Saat Ini"
+        1 -> "Buat PIN Baru"
+        else -> "Konfirmasi PIN Baru"
+    }
+    val stepDesc = when (step) {
+        0 -> "Masukkan 6 digit PIN saat ini untuk verifikasi."
+        1 -> "Masukkan 6 digit PIN baru yang mudah kamu ingat."
+        else -> "Masukkan ulang 6 digit PIN baru untuk konfirmasi."
+    }
+
+    PinFlowBottomSheet(
+        title = stepTitle,
+        description = stepDesc,
+        stepIndex = step,
+        totalSteps = 3,
+        allowBack = step > 0,
+        onBack = {
+            if (step == 2) {
+                step = 1
+                newPin = ""
+            } else if (step == 1) {
+                step = 0
+                newPin = ""
             }
         },
-        confirmButton = {
-            TextButton(onClick = {
-                error = when {
-                    !verifyOld(oldPin) -> "PIN saat ini salah"
-                    pin1.length != 6 -> "PIN baru harus 6 digit"
-                    pin1 != pin2 -> "PIN baru tidak cocok"
-                    else -> { onConfirm(pin1); null }
+        onDismiss = onDismiss,
+        onPinSubmitted = { entered ->
+            when (step) {
+                0 -> if (verifyOld(entered)) {
+                    step = 1
+                    null
+                } else {
+                    "PIN saat ini salah, coba lagi"
                 }
-            }) { Text("Simpan") }
-        },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Batal") } }
+                1 -> {
+                    newPin = entered
+                    step = 2
+                    null
+                }
+                else -> if (entered == newPin) {
+                    onConfirm(newPin)
+                    null
+                } else {
+                    "PIN baru tidak cocok, silakan ulangi"
+                }
+            }
+        }
     )
 }
 
@@ -1711,39 +1704,372 @@ private fun PinVerifyDialog(
     onDismiss: () -> Unit,
     onVerified: () -> Unit
 ) {
-    var pin by remember { mutableStateOf("") }
-    var error by remember { mutableStateOf<String?>(null) }
+    PinFlowBottomSheet(
+        title = title,
+        description = description,
+        stepIndex = 0,
+        totalSteps = 1,
+        allowBack = false,
+        onBack = {},
+        onDismiss = onDismiss,
+        onPinSubmitted = { entered ->
+            if (verify(entered)) {
+                onVerified()
+                null
+            } else {
+                "PIN salah, coba lagi"
+            }
+        }
+    )
+}
 
-    AlertDialog(
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun PinFlowBottomSheet(
+    title: String,
+    description: String,
+    stepIndex: Int,
+    totalSteps: Int,
+    allowBack: Boolean,
+    onBack: () -> Unit,
+    onDismiss: () -> Unit,
+    onPinSubmitted: (String) -> String?
+) {
+    val haptic = LocalHapticFeedback.current
+    val scope = rememberCoroutineScope()
+    var pin by remember(stepIndex) { mutableStateOf("") }
+    var error by remember(stepIndex) { mutableStateOf<String?>(null) }
+    var showDigits by remember { mutableStateOf(false) }
+    var busy by remember(stepIndex) { mutableStateOf(false) }
+    val shakeOffset = remember { Animatable(0f) }
+
+    fun triggerShake() {
+        scope.launch {
+            shakeOffset.snapTo(0f)
+            val kicks = listOf(-12f, 12f, -9f, 9f, -5f, 5f, 0f)
+            for (k in kicks) {
+                shakeOffset.animateTo(k, animationSpec = tween(durationMillis = 36))
+            }
+        }
+    }
+
+    ModalBottomSheet(
         onDismissRequest = onDismiss,
-        title = { Text(title) },
-        text = {
-            Column {
-                Text(description, style = MaterialTheme.typography.bodySmall)
-                Spacer(Modifier.height(12.dp))
-                OutlinedTextField(
-                    value = pin,
-                    onValueChange = { pin = it.filter { c -> c.isDigit() }.take(6); error = null },
-                    label = { Text("PIN") },
-                    singleLine = true,
-                    visualTransformation = PasswordVisualTransformation(),
-                    keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
-                        keyboardType = androidx.compose.ui.text.input.KeyboardType.NumberPassword
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        containerColor = MaterialTheme.colorScheme.surface,
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+        dragHandle = null
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp)
+                .padding(top = 18.dp, bottom = 26.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            // Handle bar kecil
+            Box(
+                modifier = Modifier
+                    .width(38.dp)
+                    .height(4.dp)
+                    .clip(CircleShape)
+                    .background(MaterialTheme.colorScheme.outlineVariant)
+            )
+            Spacer(Modifier.height(14.dp))
+
+            // Header bar: Back / Lock badge + Title + Close
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                if (allowBack) {
+                    IconButton(onClick = onBack, modifier = Modifier.size(38.dp)) {
+                        Icon(
+                            Icons.AutoMirrored.Filled.ArrowBack,
+                            contentDescription = "Kembali",
+                            tint = MaterialTheme.colorScheme.onSurface
+                        )
+                    }
+                } else {
+                    Box(
+                        modifier = Modifier
+                            .size(38.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(MaterialTheme.colorScheme.primaryContainer),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            Icons.Default.Lock,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                            modifier = Modifier.size(19.dp)
+                        )
+                    }
+                }
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(horizontal = 10.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Text(
+                        text = title,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurface
                     )
-                )
-                error?.let {
-                    Spacer(Modifier.height(8.dp))
-                    Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.labelSmall)
+                    if (totalSteps > 1) {
+                        Spacer(Modifier.height(6.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                            repeat(totalSteps) { idx ->
+                                val active = idx == stepIndex
+                                val passed = idx < stepIndex
+                                Box(
+                                    modifier = Modifier
+                                        .width(if (active) 20.dp else 7.dp)
+                                        .height(5.dp)
+                                        .clip(CircleShape)
+                                        .background(
+                                            when {
+                                                active -> MaterialTheme.colorScheme.primary
+                                                passed -> MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
+                                                else -> MaterialTheme.colorScheme.outlineVariant
+                                            }
+                                        )
+                                )
+                            }
+                        }
+                    }
+                }
+                IconButton(onClick = onDismiss, modifier = Modifier.size(38.dp)) {
+                    Icon(
+                        Icons.Default.Close,
+                        contentDescription = "Tutup",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                 }
             }
-        },
-        confirmButton = {
-            TextButton(onClick = {
-                if (verify(pin)) onVerified() else error = "PIN salah"
-            }) { Text("Konfirmasi") }
-        },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Batal") } }
-    )
+
+            Spacer(Modifier.height(10.dp))
+            Text(
+                text = description,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.padding(horizontal = 12.dp)
+            )
+
+            Spacer(Modifier.height(22.dp))
+
+            // 6 Kolom PIN modern
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .offset(x = shakeOffset.value.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                repeat(6) { idx ->
+                    val filled = idx < pin.length
+                    val isCurrent = idx == pin.length && !busy
+                    val hasError = error != null
+                    val borderColor by animateColorAsState(
+                        targetValue = when {
+                            hasError -> MaterialTheme.colorScheme.error
+                            isCurrent -> MaterialTheme.colorScheme.primary
+                            filled -> MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)
+                            else -> MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.8f)
+                        },
+                        label = "pinSlotBorder"
+                    )
+                    val bgColor by animateColorAsState(
+                        targetValue = when {
+                            hasError -> MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.25f)
+                            isCurrent -> MaterialTheme.colorScheme.primary.copy(alpha = 0.08f)
+                            filled -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f)
+                            else -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f)
+                        },
+                        label = "pinSlotBg"
+                    )
+                    Box(
+                        modifier = Modifier
+                            .size(width = 45.dp, height = 54.dp)
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(bgColor)
+                            .border(
+                                width = if (isCurrent || hasError) 1.8.dp else 1.dp,
+                                color = borderColor,
+                                shape = RoundedCornerShape(14.dp)
+                            ),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        if (filled) {
+                            if (showDigits) {
+                                Text(
+                                    text = pin[idx].toString(),
+                                    style = MaterialTheme.typography.titleLarge.copy(fontFeatureSettings = "tnum"),
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                            } else {
+                                Box(
+                                    modifier = Modifier
+                                        .size(11.dp)
+                                        .clip(CircleShape)
+                                        .background(MaterialTheme.colorScheme.onSurface)
+                                )
+                            }
+                        } else if (isCurrent) {
+                            Box(
+                                modifier = Modifier
+                                    .width(2.dp)
+                                    .height(20.dp)
+                                    .clip(CircleShape)
+                                    .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.7f))
+                            )
+                        }
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(10.dp))
+
+            // Slot pesan error fixed-height agar layout tidak loncat
+            Box(
+                modifier = Modifier.height(20.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                error?.let { errMsg ->
+                    Text(
+                        text = errMsg,
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.error
+                    )
+                }
+            }
+
+            Spacer(Modifier.height(4.dp))
+
+            // Toggle lihat/sembunyikan angka PIN
+            Surface(
+                shape = RoundedCornerShape(999.dp),
+                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                onClick = { showDigits = !showDigits }
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    Icon(
+                        imageVector = if (showDigits) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(14.dp)
+                    )
+                    Text(
+                        text = if (showDigits) "Sembunyikan angka" else "Tampilkan angka",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Medium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+
+            Spacer(Modifier.height(18.dp))
+
+            // Keypad angka 3×4 rapi langsung di dalam sheet
+            val padRows = listOf(
+                listOf("1", "2", "3"),
+                listOf("4", "5", "6"),
+                listOf("7", "8", "9"),
+                listOf("CLR", "0", "DEL")
+            )
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                padRows.forEach { row ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        row.forEach { key ->
+                            val isAction = key == "CLR" || key == "DEL"
+                            val enabled = !busy && when (key) {
+                                "CLR", "DEL" -> pin.isNotEmpty()
+                                else -> pin.length < 6
+                            }
+                            Surface(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(54.dp),
+                                shape = RoundedCornerShape(16.dp),
+                                color = if (isAction) {
+                                    Color.Transparent
+                                } else {
+                                    MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
+                                },
+                                onClick = {
+                                    if (!enabled) return@Surface
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    error = null
+                                    when (key) {
+                                        "CLR" -> pin = ""
+                                        "DEL" -> if (pin.isNotEmpty()) pin = pin.dropLast(1)
+                                        else -> {
+                                            val next = pin + key
+                                            pin = next
+                                            if (next.length == 6) {
+                                                busy = true
+                                                scope.launch {
+                                                    delay(110)
+                                                    val errMsg = onPinSubmitted(next)
+                                                    if (errMsg != null) {
+                                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                        error = errMsg
+                                                        pin = ""
+                                                        busy = false
+                                                        triggerShake()
+                                                    } else {
+                                                        busy = false
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    when (key) {
+                                        "DEL" -> Icon(
+                                            Icons.AutoMirrored.Filled.Backspace,
+                                            contentDescription = "Hapus",
+                                            tint = MaterialTheme.colorScheme.onSurface.copy(alpha = if (enabled) 0.85f else 0.3f),
+                                            modifier = Modifier.size(22.dp)
+                                        )
+                                        "CLR" -> Text(
+                                            "Reset",
+                                            style = MaterialTheme.typography.labelLarge,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = if (enabled) 0.9f else 0.3f)
+                                        )
+                                        else -> Text(
+                                            text = key,
+                                            style = MaterialTheme.typography.titleLarge.copy(fontFeatureSettings = "tnum"),
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = MaterialTheme.colorScheme.onSurface
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
 }
 
 @Composable
