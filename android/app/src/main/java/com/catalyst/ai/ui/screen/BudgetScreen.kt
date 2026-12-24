@@ -65,6 +65,7 @@ import com.catalyst.ai.data.BudgetStatus
 import com.catalyst.ai.data.BudgetView
 import com.catalyst.ai.ui.BudgetViewModel
 import com.catalyst.ai.ui.CategoryList
+import com.catalyst.ai.ui.CategoryIcon
 import com.catalyst.ai.ui.styleForCategory
 import com.catalyst.ai.ui.theme.Emerald500
 import com.catalyst.ai.ui.theme.Emerald700
@@ -218,7 +219,7 @@ private fun BudgetCard(view: BudgetView, onEdit: () -> Unit, onDelete: () -> Uni
                 Box(
                     modifier = Modifier.size(40.dp).clip(RoundedCornerShape(10.dp)).background(style.background),
                     contentAlignment = Alignment.Center
-                ) { Icon(style.icon, null, tint = style.tint) }
+                ) { CategoryIcon(style, tint = style.tint, modifier = Modifier.size(22.dp)) }
                 Spacer(Modifier.width(10.dp))
                 Column(Modifier.weight(1f)) {
                     Text(view.budget.kategori, fontWeight = FontWeight.SemiBold)

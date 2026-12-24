@@ -914,34 +914,48 @@ class DefaultAppContainer(context: Context) : AppContainer {
         val alreadySynced = settingsRepository.isAccountPrefsSyncedForUrl(webhookUrl)
         val curMoneyOrder = normalizeMoneyOrder(settingsRepository.get().moneyOrder)
         val curMoneyHidden = normalizeHiddenMoneySections(settingsRepository.get().hiddenMoneySections)
+        val curCustomCats = settingsRepository.get().customCategories
         val cloudEmpty = cloud.updatedAt <= 0L &&
             cloud.accountOrder.isEmpty() &&
             cloud.addedAccounts.isEmpty() &&
             cloud.moneyOrder.isEmpty() &&
-            cloud.hiddenMoneySections.isEmpty()
+            cloud.hiddenMoneySections.isEmpty() &&
+            cloud.customCategories.isEmpty()
         val localHasCustomMoneyOrderNotOnCloud = apiVersion >= 9 &&
             cloud.moneyOrder.isEmpty() &&
             curMoneyOrder != DEFAULT_MONEY_ORDER
         val localHasHiddenMoneyNotOnCloud = apiVersion >= 11 &&
             cloud.hiddenMoneySections.isEmpty() &&
             curMoneyHidden.isNotEmpty()
+        val localHasCustomCatsNotOnCloud = apiVersion >= 13 &&
+            cloud.customCategories.isEmpty() &&
+            curCustomCats.isNotEmpty()
 
         val shouldPushLocal = localDirty ||
             (cloudEmpty && !alreadySynced) ||
             localHasCustomMoneyOrderNotOnCloud ||
             localHasHiddenMoneyNotOnCloud ||
+            localHasCustomCatsNotOnCloud ||
             (localAt > cloud.updatedAt && localAt > 0L)
 
         if (shouldPushLocal) {
             if (apiVersion >= 8) {
                 val dto = settingsRepository.currentAccountPrefsDto()
-                runCatching { webhookClient.syncAccountPrefs(dto, force = localDirty || localHasCustomMoneyOrderNotOnCloud || localHasHiddenMoneyNotOnCloud) }
+                runCatching {
+                    webhookClient.syncAccountPrefs(
+                        dto,
+                        force = localDirty || localHasCustomMoneyOrderNotOnCloud || localHasHiddenMoneyNotOnCloud || localHasCustomCatsNotOnCloud
+                    )
+                }
                     .onSuccess { resp ->
                         val saved = resp.accountPrefs ?: dto
                         val moneyPersisted = resp.apiVersion >= 9 ||
                             saved.moneyOrder.isNotEmpty() ||
                             curMoneyOrder == DEFAULT_MONEY_ORDER
-                        if (moneyPersisted) {
+                        val catsPersisted = resp.apiVersion >= 13 ||
+                            saved.customCategories.isNotEmpty() ||
+                            curCustomCats.isEmpty()
+                        if (moneyPersisted && catsPersisted) {
                             settingsRepository.markAccountPrefsSynced(saved.updatedAt, webhookUrl)
                         }
                     }
@@ -949,10 +963,16 @@ class DefaultAppContainer(context: Context) : AppContainer {
             return
         }
 
-        if (cloud.accountOrder.isNotEmpty() || cloud.addedAccounts.isNotEmpty() || cloud.moneyOrder.isNotEmpty() || cloud.hiddenMoneySections.isNotEmpty()) {
+        if (cloud.accountOrder.isNotEmpty() ||
+            cloud.addedAccounts.isNotEmpty() ||
+            cloud.moneyOrder.isNotEmpty() ||
+            cloud.hiddenMoneySections.isNotEmpty() ||
+            cloud.customCategories.isNotEmpty()
+        ) {
             settingsRepository.applyRemoteAccountPrefs(
                 remote = cloud,
-                syncedUrl = if (apiVersion >= 8) webhookUrl else null
+                syncedUrl = if (apiVersion >= 8) webhookUrl else null,
+                apiVersion = apiVersion
             )
         }
     }
@@ -1035,7 +1055,10 @@ class DefaultAppContainer(context: Context) : AppContainer {
                     val moneyPersisted = resp.apiVersion >= 9 ||
                         saved.moneyOrder.isNotEmpty() ||
                         curMoneyOrder == DEFAULT_MONEY_ORDER
-                    if (moneyPersisted) {
+                    val catsPersisted = resp.apiVersion >= 13 ||
+                        saved.customCategories.isNotEmpty() ||
+                        cur.customCategories.isEmpty()
+                    if (moneyPersisted && catsPersisted) {
                         settingsRepository.markAccountPrefsSynced(saved.updatedAt, cur.webhookUrl)
                     }
                 }

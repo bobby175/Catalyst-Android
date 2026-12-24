@@ -25,6 +25,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material3.AlertDialog
@@ -44,6 +45,10 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -56,6 +61,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.catalyst.ai.ui.AccountLogoBadge
 import com.catalyst.ai.ui.styleForAccount
+import com.catalyst.ai.ui.CategoryIcon
+import com.catalyst.ai.ui.rememberCategoryOptions
 import com.catalyst.ai.ui.styleForCategory
 import com.catalyst.ai.ui.theme.Rose600
 import com.catalyst.ai.ui.theme.Rose700
@@ -306,15 +313,28 @@ internal fun WebSheetCategoryGrid(
     selected: String,
     options: List<String>,
     disabledOptions: Set<String> = emptySet(),
+    allowAddCustom: Boolean = true,
     onSelect: (String) -> Unit
 ) {
+    val dynamicOptions = rememberCategoryOptions()
+    val mergedOptions = remember(options, dynamicOptions, selected) {
+        val out = ArrayList<String>()
+        val seen = HashSet<String>()
+        (options + dynamicOptions + listOf(selected)).forEach { raw ->
+            val clean = raw.trim()
+            if (clean.isNotBlank() && seen.add(clean.lowercase())) out.add(clean)
+        }
+        out
+    }
+    var showAddCategory by remember { mutableStateOf(false) }
+
     Column(Modifier.fillMaxWidth()) {
         WebSheetFieldLabel(label)
         FlowRow(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            options.forEach { cat ->
+            mergedOptions.forEach { cat ->
                 val isSelected = cat.equals(selected, ignoreCase = true)
                 val isDisabled = !isSelected && disabledOptions.any { it.equals(cat, ignoreCase = true) }
                 val style = styleForCategory(cat)
@@ -342,9 +362,8 @@ internal fun WebSheetCategoryGrid(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        Icon(
-                            imageVector = style.icon,
-                            contentDescription = null,
+                        CategoryIcon(
+                            style = style,
                             tint = if (isDisabled) MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f) else style.tint,
                             modifier = Modifier.size(16.dp)
                         )
@@ -362,6 +381,46 @@ internal fun WebSheetCategoryGrid(
                     }
                 }
             }
+            if (allowAddCustom) {
+                Card(
+                    shape = CircleShape,
+                    colors = CardDefaults.cardColors(
+                        containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
+                    ),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)),
+                    elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
+                    onClick = { showAddCategory = true }
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Add,
+                            contentDescription = "Tambah kategori",
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Text(
+                            text = "Custom",
+                            style = MaterialTheme.typography.labelLarge.copy(fontSize = 12.5.sp),
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.primary,
+                            maxLines = 1
+                        )
+                    }
+                }
+            }
+        }
+        if (showAddCategory) {
+            AddCustomCategorySheet(
+                onDismiss = { showAddCategory = false },
+                onCategorySelected = { created ->
+                    onSelect(created)
+                    showAddCategory = false
+                }
+            )
         }
     }
 }

@@ -1,5 +1,6 @@
 package com.catalyst.ai.data
 
+import com.catalyst.ai.network.CryptoChartPoint
 import com.catalyst.ai.network.CryptoCoinMeta
 import com.catalyst.ai.network.CryptoMarketClient
 import com.catalyst.ai.network.CryptoMarketQuote
@@ -256,7 +257,7 @@ class CryptoRepository(
         fetched
     }
 
-    suspend fun fetchChart(coinId: String, days: String): Result<List<Double>> = runCatching {
+    suspend fun fetchChart(coinId: String, days: String): Result<List<CryptoChartPoint>> = runCatching {
         marketClient.fetchPriceChart(coinId, days)
     }
 

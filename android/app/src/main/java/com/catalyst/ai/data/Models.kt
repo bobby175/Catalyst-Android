@@ -1052,12 +1052,24 @@ data class StreakNoSpendResponse(
 )
 
 @Serializable
+data class CustomCategoryDto(
+    val name: String = "",
+    val svgPath: String = "",
+    val iconKey: String = "",
+    val emoji: String = "",
+    val tintHex: String = "#7C3AED",
+    val bgHex: String = "#EDE9FE",
+    val createdAt: Long = 0L
+)
+
+@Serializable
 data class AccountPrefsDto(
     val accountOrder: List<String> = emptyList(),
     val addedAccounts: List<String> = emptyList(),
     val customAccountGroups: Map<String, String> = emptyMap(),
     val moneyOrder: List<String> = emptyList(),
     val hiddenMoneySections: List<String> = emptyList(),
+    val customCategories: List<CustomCategoryDto> = emptyList(),
     val updatedAt: Long = 0L
 )
 

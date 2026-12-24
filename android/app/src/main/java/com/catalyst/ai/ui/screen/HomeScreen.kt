@@ -120,6 +120,7 @@ import com.catalyst.ai.ui.Summary
 import com.catalyst.ai.ui.TransactionSort
 import com.catalyst.ai.ui.sampleAccountLogoBackground
 import com.catalyst.ai.ui.styleForAccount
+import com.catalyst.ai.ui.CategoryIcon
 import com.catalyst.ai.ui.styleForCategory
 import com.catalyst.ai.ui.theme.Berry600
 import com.catalyst.ai.ui.theme.Emerald100
@@ -2184,7 +2185,7 @@ private fun TransactionCard(
                     .background(iconBg),
                 contentAlignment = Alignment.Center
             ) {
-                Icon(style.icon, null, tint = style.tint, modifier = Modifier.size(21.dp))
+                CategoryIcon(style, tint = style.tint, modifier = Modifier.size(21.dp))
             }
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {

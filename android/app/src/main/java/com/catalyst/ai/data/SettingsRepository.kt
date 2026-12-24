@@ -99,7 +99,8 @@ data class AppSettings(
     val noSpendCheckIns: List<String> = emptyList(),
     val statsPreferences: StatsPreferences = StatsPreferences(),
     val moneyOrder: List<String> = DEFAULT_MONEY_ORDER,
-    val hiddenMoneySections: List<String> = emptyList()
+    val hiddenMoneySections: List<String> = emptyList(),
+    val customCategories: List<CustomCategoryDto> = emptyList()
 ) {
     val isConfigured: Boolean get() = webhookUrl.isNotBlank() && webhookSecret.isNotBlank()
     val hasCustomEnvelopeBackend: Boolean
@@ -313,6 +314,8 @@ class SettingsRepository(context: Context) {
     private fun load(): AppSettings {
         val customGroups = loadCustomAccountGroups()
         updateCustomAccountGroups(customGroups)
+        val customCats = loadCustomCategories()
+        com.catalyst.ai.ui.CustomCategoryRegistry.update(customCats)
         return AppSettings(
             geminiKey = prefs.getString(KEY_GEMINI, "").orEmpty(),
             webhookUrl = prefs.getString(KEY_URL, "").orEmpty(),
@@ -345,7 +348,8 @@ class SettingsRepository(context: Context) {
             noSpendCheckIns = loadNoSpendCheckIns(),
             statsPreferences = loadStatsPreferences(),
             moneyOrder = loadMoneyOrder(),
-            hiddenMoneySections = loadHiddenMoneySections()
+            hiddenMoneySections = loadHiddenMoneySections(),
+            customCategories = customCats
         )
     }
 
@@ -373,6 +377,8 @@ class SettingsRepository(context: Context) {
         val normalizedStats = restored.statsPreferences.normalized()
         val normalizedMoneyOrder = normalizeMoneyOrder(restored.moneyOrder)
         val normalizedHiddenMoney = normalizeHiddenMoneySections(restored.hiddenMoneySections)
+        val normalizedCustomCats = com.catalyst.ai.ui.normalizeCustomCategories(restored.customCategories)
+        com.catalyst.ai.ui.CustomCategoryRegistry.update(normalizedCustomCats)
         val cleanBizUrl = restored.businessWebhookUrl.trim().replace(Regex("\\s"), "")
         val cleanBizSecret = restored.businessWebhookSecret.trim()
         val normalizedAdded = dedupAccountNames(restored.addedAccounts)
@@ -424,6 +430,7 @@ class SettingsRepository(context: Context) {
             .putString(KEY_STATS_PREFS, statsJson.encodeToString(normalizedStats))
             .putString(KEY_MONEY_ORDER, normalizedMoneyOrder.joinToString("|"))
             .putString(KEY_MONEY_HIDDEN, normalizedHiddenMoney.joinToString("|"))
+            .putString(KEY_CUSTOM_CATEGORIES, statsJson.encodeToString(normalizedCustomCats))
             .apply()
         _settings.value = load()
         backendChanged = false
@@ -534,6 +541,48 @@ class SettingsRepository(context: Context) {
         onAccountPrefsChanged?.invoke()
     }
 
+    fun upsertCustomCategory(category: CustomCategoryDto): CustomCategoryDto? {
+        val clean = com.catalyst.ai.ui.sanitizeCustomCategory(category) ?: return null
+        val cur = _settings.value.customCategories.toMutableList()
+        val existingIdx = cur.indexOfFirst { it.name.equals(clean.name, ignoreCase = true) }
+        val finalCat = if (existingIdx >= 0) {
+            clean.copy(createdAt = cur[existingIdx].createdAt.takeIf { it > 0L } ?: clean.createdAt)
+        } else {
+            clean.copy(createdAt = clean.createdAt.takeIf { it > 0L } ?: System.currentTimeMillis())
+        }
+        if (existingIdx >= 0) cur[existingIdx] = finalCat else cur.add(finalCat)
+        val normalized = com.catalyst.ai.ui.normalizeCustomCategories(cur)
+        val now = System.currentTimeMillis()
+        com.catalyst.ai.ui.CustomCategoryRegistry.update(normalized)
+        prefs.edit()
+            .putString(KEY_CUSTOM_CATEGORIES, statsJson.encodeToString(normalized))
+            .putLong(KEY_ACCOUNT_PREFS_AT, now)
+            .putBoolean(KEY_ACCOUNT_PREFS_DIRTY, true)
+            .apply()
+        _settings.value = _settings.value.copy(customCategories = normalized)
+        onAccountPrefsChanged?.invoke()
+        onDisplayPrefChanged?.invoke()
+        return finalCat
+    }
+
+    fun removeCustomCategory(name: String) {
+        val target = name.trim()
+        if (target.isBlank()) return
+        val normalized = com.catalyst.ai.ui.normalizeCustomCategories(
+            _settings.value.customCategories.filterNot { it.name.equals(target, ignoreCase = true) }
+        )
+        val now = System.currentTimeMillis()
+        com.catalyst.ai.ui.CustomCategoryRegistry.update(normalized)
+        prefs.edit()
+            .putString(KEY_CUSTOM_CATEGORIES, statsJson.encodeToString(normalized))
+            .putLong(KEY_ACCOUNT_PREFS_AT, now)
+            .putBoolean(KEY_ACCOUNT_PREFS_DIRTY, true)
+            .apply()
+        _settings.value = _settings.value.copy(customCategories = normalized)
+        onAccountPrefsChanged?.invoke()
+        onDisplayPrefChanged?.invoke()
+    }
+
     fun currentAccountPrefsDto(): AccountPrefsDto {
         val cur = _settings.value
         val at = prefs.getLong(KEY_ACCOUNT_PREFS_AT, 0L).takeIf { it > 0L } ?: System.currentTimeMillis()
@@ -543,6 +592,7 @@ class SettingsRepository(context: Context) {
             customAccountGroups = cur.customAccountGroups,
             moneyOrder = normalizeMoneyOrder(cur.moneyOrder),
             hiddenMoneySections = normalizeHiddenMoneySections(cur.hiddenMoneySections),
+            customCategories = com.catalyst.ai.ui.normalizeCustomCategories(cur.customCategories),
             updatedAt = at
         )
     }
@@ -560,7 +610,7 @@ class SettingsRepository(context: Context) {
             .apply()
     }
 
-    fun applyRemoteAccountPrefs(remote: AccountPrefsDto, syncedUrl: String? = null) {
+    fun applyRemoteAccountPrefs(remote: AccountPrefsDto, syncedUrl: String? = null, apiVersion: Int = 13) {
         val cur = _settings.value
         val nextAdded = if (remote.addedAccounts.isNotEmpty() || remote.accountOrder.isNotEmpty()) {
             dedupAccountNames(remote.addedAccounts)
@@ -575,14 +625,25 @@ class SettingsRepository(context: Context) {
         } else {
             cur.moneyOrder
         }
-        val nextHiddenMoney = normalizeHiddenMoneySections(remote.hiddenMoneySections)
+        val nextHiddenMoney = if (apiVersion >= 11 || remote.hiddenMoneySections.isNotEmpty()) {
+            normalizeHiddenMoneySections(remote.hiddenMoneySections)
+        } else {
+            cur.hiddenMoneySections
+        }
+        val nextCustomCats = if (apiVersion >= 13 || remote.customCategories.isNotEmpty()) {
+            com.catalyst.ai.ui.normalizeCustomCategories(remote.customCategories)
+        } else {
+            cur.customCategories
+        }
         updateCustomAccountGroups(nextGroups)
+        com.catalyst.ai.ui.CustomCategoryRegistry.update(nextCustomCats)
         val ed = prefs.edit()
             .putString(KEY_ADDED_ACCOUNTS, nextAdded.joinToString("|"))
             .putString(KEY_ACCOUNT_ORDER, nextOrder.joinToString("|"))
             .putString(KEY_CUSTOM_ACCOUNT_GROUPS, statsJson.encodeToString(nextGroups))
             .putString(KEY_MONEY_ORDER, nextMoneyOrder.joinToString("|"))
             .putString(KEY_MONEY_HIDDEN, nextHiddenMoney.joinToString("|"))
+            .putString(KEY_CUSTOM_CATEGORIES, statsJson.encodeToString(nextCustomCats))
             .putBoolean(KEY_ACCOUNT_PREFS_DIRTY, false)
         if (remote.updatedAt > 0L) ed.putLong(KEY_ACCOUNT_PREFS_AT, remote.updatedAt)
         if (!syncedUrl.isNullOrBlank()) ed.putString(KEY_ACCOUNT_PREFS_SYNCED_URL, syncedUrl.trim())
@@ -592,7 +653,8 @@ class SettingsRepository(context: Context) {
             accountOrder = nextOrder,
             customAccountGroups = nextGroups,
             moneyOrder = nextMoneyOrder,
-            hiddenMoneySections = nextHiddenMoney
+            hiddenMoneySections = nextHiddenMoney,
+            customCategories = nextCustomCats
         )
         onDisplayPrefChanged?.invoke()
     }
@@ -837,6 +899,16 @@ class SettingsRepository(context: Context) {
             .getOrDefault(emptyMap())
     }
 
+    private fun loadCustomCategories(): List<CustomCategoryDto> {
+        val raw = prefs.getString(KEY_CUSTOM_CATEGORIES, null).orEmpty()
+        if (raw.isBlank()) return emptyList()
+        return runCatching {
+            com.catalyst.ai.ui.normalizeCustomCategories(
+                statsJson.decodeFromString<List<CustomCategoryDto>>(raw)
+            )
+        }.getOrDefault(emptyList())
+    }
+
     companion object {
         private val statsJson = Json { ignoreUnknownKeys = true; encodeDefaults = true }
         private const val KEY_STATS_PREFS = "stats_preferences"
@@ -860,6 +932,7 @@ class SettingsRepository(context: Context) {
         private const val KEY_MONEY_HIDDEN = "money_hidden_sections"
         private const val KEY_ADDED_ACCOUNTS = "added_accounts"
         private const val KEY_CUSTOM_ACCOUNT_GROUPS = "custom_account_groups"
+        private const val KEY_CUSTOM_CATEGORIES = "custom_categories_v1"
         private const val KEY_USE_LOCAL_DB = "use_local_database"
         private const val KEY_SHOW_BACKEND = "show_backend_in_settings"
         private const val KEY_RECEPTION_MODE = "reception_mode_enabled"

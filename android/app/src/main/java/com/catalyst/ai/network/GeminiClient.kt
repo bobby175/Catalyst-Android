@@ -1,9 +1,14 @@
 package com.catalyst.ai.network
 
 import android.util.Base64
+import com.catalyst.ai.data.CustomCategoryDto
 import com.catalyst.ai.data.ReceiptParseResult
 import com.catalyst.ai.service.ScreenTextExtractor
+import com.catalyst.ai.ui.SUPPORTED_CATEGORY_ICON_KEYS
+import com.catalyst.ai.ui.generateCategoryIconLocally
 import com.catalyst.ai.ui.matchWalletFromText
+import com.catalyst.ai.ui.sanitizeHexColor
+import com.catalyst.ai.ui.validateAndroidSvgPath
 import com.catalyst.ai.util.normalizeIsoDate
 import com.catalyst.ai.util.todayIso
 import kotlinx.coroutines.Dispatchers
@@ -638,6 +643,85 @@ class GeminiClient(
             }
             extractScannedReceptionRows(text)
         }
+    }
+
+    /**
+     * Menghasilkan desain ikon vektor 24×24 (SVG path) + fallback iconKey + palet warna harmonis
+     * untuk kategori custom menggunakan Gemini AI, dengan fallback lokal cerdas bila offline / tanpa API key.
+     * Pair<CustomCategoryDto, usedAi>.
+     */
+    suspend fun generateCategoryIcon(categoryName: String): Pair<CustomCategoryDto, Boolean> =
+        withContext(Dispatchers.IO) {
+            val cleanName = categoryName.trim().replace(Regex("""\s+"""), " ").take(32)
+            require(cleanName.isNotBlank()) { "Nama kategori tidak boleh kosong." }
+
+            val localFallback = generateCategoryIconLocally(cleanName)
+            val apiKey = settings.get().geminiKey.trim()
+            if (apiKey.isBlank()) {
+                return@withContext localFallback to false
+            }
+
+            val allowedKeys = SUPPORTED_CATEGORY_ICON_KEYS.joinToString(", ")
+            val prompt = """
+                Kamu adalah desainer ikon Material Design 24x24 untuk aplikasi keuangan pribadi di Indonesia.
+                Desainkan 1 logo kategori minimal, tegas, dan mudah dikenali untuk kategori: "$cleanName".
+
+                Balas HANYA JSON valid tanpa markdown dengan skema:
+                {
+                  "svgPath": "string path SVG valid untuk viewBox 0 0 24 24 (gaya siluet solid seperti Material Icons, koordinat di dalam 2..22, perintah M/L/H/V/C/Q/A/Z, maks 420 karakter)",
+                  "iconKey": "pilih SATU kunci paling cocok dari: $allowedKeys",
+                  "emoji": "1 emoji tunggal yang paling cocok",
+                  "tintHex": "#RRGGBB warna aksen tegas & kontras tinggi (jangan putih/terlalu terang)",
+                  "bgHex": "#RRGGBB warna pastel lembut yang serasi dengan tintHex"
+                }
+            """.trimIndent()
+
+            val aiResult = runCatching {
+                val request = GeminiRequest(
+                    contents = listOf(GeminiContent(parts = listOf(GeminiPart(text = prompt)))),
+                    generationConfig = GenerationConfig(
+                        temperature = 0.35f,
+                        responseMimeType = "application/json",
+                        thinkingConfig = ThinkingConfig(thinkingBudget = 0)
+                    )
+                )
+                val url = "https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent?key=$apiKey"
+                val body = json.encodeToString(request).toRequestBody("application/json".toMediaType())
+                val req = Request.Builder().url(url).post(body).build()
+                quickHttp.newCall(req).execute().use { resp ->
+                    val text = resp.body?.string().orEmpty()
+                    if (!resp.isSuccessful) throw IOException(friendlyGeminiError(resp.code, text))
+                    parseCategoryIconResponse(cleanName, text, localFallback)
+                }
+            }.getOrNull()
+
+            if (aiResult != null) aiResult to true else localFallback to false
+        }
+
+    private fun parseCategoryIconResponse(
+        categoryName: String,
+        rawResponse: String,
+        fallback: CustomCategoryDto
+    ): CustomCategoryDto {
+        val raw = extractText(rawResponse)
+        val cleaned = raw.trim().removeSurrounding("```json", "```").removeSurrounding("```").trim()
+        val obj = parseJson.parseToJsonElement(cleaned).jsonObject
+        val rawSvg = obj["svgPath"]?.jsonPrimitive?.contentOrNullSafe().orEmpty()
+        val validSvg = validateAndroidSvgPath(rawSvg)
+        val rawKey = obj["iconKey"]?.jsonPrimitive?.contentOrNullSafe()?.lowercase().orEmpty()
+        val safeKey = if (rawKey in SUPPORTED_CATEGORY_ICON_KEYS) rawKey else fallback.iconKey
+        val emoji = obj["emoji"]?.jsonPrimitive?.contentOrNullSafe()?.take(8).orEmpty().ifBlank { fallback.emoji }
+        val tintHex = sanitizeHexColor(obj["tintHex"]?.jsonPrimitive?.contentOrNullSafe(), fallback.tintHex)
+        val bgHex = sanitizeHexColor(obj["bgHex"]?.jsonPrimitive?.contentOrNullSafe(), fallback.bgHex)
+        return CustomCategoryDto(
+            name = categoryName,
+            svgPath = validSvg,
+            iconKey = safeKey,
+            emoji = emoji,
+            tintHex = tintHex,
+            bgHex = bgHex,
+            createdAt = System.currentTimeMillis()
+        )
     }
 
     private fun extractScannedReceptionRows(rawResponse: String): List<ScannedReceptionRow> {

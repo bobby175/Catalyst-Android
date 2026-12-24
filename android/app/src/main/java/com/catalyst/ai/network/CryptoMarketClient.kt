@@ -11,6 +11,7 @@ import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.longOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.IOException
@@ -37,6 +38,11 @@ data class CryptoMarketQuote(
     val marketCapRank: Int = 0,
     val sparkline7d: List<Double> = emptyList(),
     val source: String = "CoinGecko"
+)
+
+data class CryptoChartPoint(
+    val timestampMs: Long,
+    val priceIdr: Double
 )
 
 data class MarketFetchResult(
@@ -90,7 +96,7 @@ class CryptoMarketClient(
     private val fxClient: ExchangeRateClient
 ) {
     private val quoteCache = ConcurrentHashMap<String, Pair<Long, CryptoMarketQuote>>()
-    private val chartCache = ConcurrentHashMap<String, Pair<Long, List<Double>>>()
+    private val chartCache = ConcurrentHashMap<String, Pair<Long, List<CryptoChartPoint>>>()
     @Volatile private var cachedUsdToIdr: Double = DEFAULT_USD_IDR
 
     suspend fun fetchMarketQuotes(
@@ -175,7 +181,7 @@ class CryptoMarketClient(
         MarketFetchResult(merged, usdToIdr, sources.ifBlank { "CoinGecko" })
     }
 
-    suspend fun fetchPriceChart(coinId: String, days: String): List<Double> = withContext(Dispatchers.IO) {
+    suspend fun fetchPriceChart(coinId: String, days: String): List<CryptoChartPoint> = withContext(Dispatchers.IO) {
         val cleanId = coinId.trim().lowercase()
         val key = "$cleanId|$days"
         val now = System.currentTimeMillis()
@@ -184,7 +190,7 @@ class CryptoMarketClient(
         val url = "https://api.coingecko.com/api/v3/coins/${URLEncoder.encode(cleanId, "UTF-8")}" +
             "/market_chart?vs_currency=idr&days=${URLEncoder.encode(days, "UTF-8")}"
         val raw = executeGet(url)
-        val points = parseCoinGeckoChart(json, raw)
+        val points = parseCoinGeckoChartPoints(json, raw)
         if (points.isNotEmpty()) {
             chartCache[key] = now to points
         }
@@ -317,14 +323,51 @@ class CryptoMarketClient(
             }
         }
 
-        fun parseCoinGeckoChart(json: Json, text: String): List<Double> {
+        fun parseCoinGeckoChartPoints(json: Json, text: String): List<CryptoChartPoint> {
             val root = runCatching { json.parseToJsonElement(text).jsonObject }.getOrNull() ?: return emptyList()
             val prices = root["prices"] as? JsonArray ?: return emptyList()
             val raw = prices.mapNotNull { pt ->
                 val tuple = pt as? JsonArray ?: return@mapNotNull null
-                tuple.getOrNull(1)?.jsonPrimitive?.doubleOrNull?.takeIf { it.isFinite() && it > 0.0 }
+                val ts = tuple.getOrNull(0)?.jsonPrimitive?.longOrNull
+                    ?: tuple.getOrNull(0)?.jsonPrimitive?.doubleOrNull?.toLong()
+                    ?: return@mapNotNull null
+                val price = tuple.getOrNull(1)?.jsonPrimitive?.doubleOrNull
+                    ?.takeIf { it.isFinite() && it > 0.0 }
+                    ?: return@mapNotNull null
+                CryptoChartPoint(timestampMs = ts, priceIdr = price)
             }
-            return downsamplePoints(raw, 60)
+            return downsampleChartPoints(raw, 96)
+        }
+
+        fun parseCoinGeckoChart(json: Json, text: String): List<Double> =
+            parseCoinGeckoChartPoints(json, text).map { it.priceIdr }
+
+        fun downsampleChartPoints(points: List<CryptoChartPoint>, maxPoints: Int): List<CryptoChartPoint> {
+            if (points.size <= maxPoints || maxPoints < 2) return points
+            val step = (points.size - 1).toDouble() / (maxPoints - 1).toDouble()
+            return (0 until maxPoints).map { idx ->
+                val srcIdx = (idx * step).toInt().coerceIn(0, points.lastIndex)
+                points[srcIdx]
+            }
+        }
+
+        fun synthesizeSparklineChartPoints(
+            prices: List<Double>,
+            endTimestampMs: Long = System.currentTimeMillis(),
+            spanMs: Long = 7L * 24L * 60L * 60L * 1000L
+        ): List<CryptoChartPoint> {
+            val clean = prices.filter { it.isFinite() && it > 0.0 }
+            if (clean.isEmpty()) return emptyList()
+            val endTs = if (endTimestampMs > 0L) endTimestampMs else System.currentTimeMillis()
+            if (clean.size == 1) return listOf(CryptoChartPoint(endTs, clean[0]))
+            val startTs = endTs - spanMs
+            val step = spanMs.toDouble() / (clean.size - 1).toDouble()
+            return clean.mapIndexed { idx, price ->
+                CryptoChartPoint(
+                    timestampMs = startTs + (idx * step).toLong(),
+                    priceIdr = price
+                )
+            }
         }
 
         fun parseCoinGeckoSearch(json: Json, text: String): List<CryptoCoinMeta> {

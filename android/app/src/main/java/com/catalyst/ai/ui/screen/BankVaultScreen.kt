@@ -37,6 +37,7 @@ import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.SwapHoriz
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -136,6 +137,7 @@ fun BankVaultScreen(
     var showTransferSheet by remember { mutableStateOf(false) }
     var transferFromPrefill by remember { mutableStateOf("") }
     var adjustTarget by remember { mutableStateOf<Pair<String, Double>?>(null) }
+    var showPickAdjustPocketSheet by remember { mutableStateOf(false) }
 
     LaunchedEffect(message) {
         message?.let {
@@ -248,10 +250,21 @@ fun BankVaultScreen(
                         Text("Buat Deposito", maxLines = 1, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
                     }
                     OutlinedButton(
-                        onClick = { adjustTarget = ui.selectedBank to ui.liquidBalance },
+                        onClick = {
+                            when {
+                                ui.pockets.isEmpty() -> adjustTarget = ui.selectedBank to ui.liquidBalance
+                                ui.pockets.size == 1 -> {
+                                    val only = ui.pockets.first()
+                                    adjustTarget = only.accountName to only.balance
+                                }
+                                else -> showPickAdjustPocketSheet = true
+                            }
+                        },
                         shape = RoundedCornerShape(14.dp),
                         contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp)
                     ) {
+                        Icon(Icons.Default.Tune, null, modifier = Modifier.size(15.dp))
+                        Spacer(Modifier.width(4.dp))
                         Text("Sesuaikan", maxLines = 1, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
                     }
                     OutlinedButton(
@@ -429,6 +442,19 @@ fun BankVaultScreen(
 
     // ---------- Sheets & Dialogs ----------
 
+    if (showPickAdjustPocketSheet && ui.pockets.isNotEmpty()) {
+        PickPocketToAdjustSheet(
+            bankName = ui.selectedBank,
+            pockets = ui.pockets,
+            hideBalance = ui.hideBalance,
+            onDismiss = { showPickAdjustPocketSheet = false },
+            onSelectPocket = { item ->
+                showPickAdjustPocketSheet = false
+                adjustTarget = item.accountName to item.balance
+            }
+        )
+    }
+
     adjustTarget?.let { (accName, curBal) ->
         AdjustWalletBalanceDialog(
             accountName = accName,
@@ -443,12 +469,22 @@ fun BankVaultScreen(
 
     if (showAddPocket || editPocketTarget != null) {
         val editing = editPocketTarget
+        val editingUiItem = remember(editing, ui.pockets) {
+            editing?.let { e -> ui.pockets.firstOrNull { it.pocket.id == e.id } }
+        }
         val sourceOptions = remember(ui.selectedBank, ui.pockets) {
             (listOf(ui.selectedBank) + ui.pockets.map { it.accountName }).distinct()
         }
         PocketFormSheet(
             bankName = ui.selectedBank,
             initial = editing,
+            currentBalance = editingUiItem?.balance,
+            onAdjustBalance = editingUiItem?.let { targetItem ->
+                {
+                    editPocketTarget = null
+                    adjustTarget = targetItem.accountName to targetItem.balance
+                }
+            },
             sourceAccounts = sourceOptions,
             onDismiss = {
                 showAddPocket = false
@@ -925,7 +961,13 @@ private fun PocketItemCard(
                     )
                 }
                 Spacer(Modifier.width(8.dp))
-                Column(horizontalAlignment = Alignment.End) {
+                Column(
+                    horizontalAlignment = Alignment.End,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable(onClick = onAdjust)
+                        .padding(horizontal = 4.dp, vertical = 2.dp)
+                ) {
                     Text(
                         text = if (hideBalance) "Rp ••••••" else formatRupiah(item.balance),
                         style = MaterialTheme.typography.titleSmall,
@@ -1027,11 +1069,13 @@ private fun PocketItemCard(
                 }
                 OutlinedButton(
                     onClick = onAdjust,
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier.weight(1.15f),
                     shape = RoundedCornerShape(10.dp),
                     contentPadding = PaddingValues(horizontal = 6.dp, vertical = 4.dp)
                 ) {
-                    Text("Saldo", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold)
+                    Icon(Icons.Default.Tune, null, modifier = Modifier.size(14.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("Sesuaikan", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold, maxLines = 1)
                 }
                 OutlinedButton(
                     onClick = onEdit,
@@ -1359,6 +1403,82 @@ private fun EmptyVaultCard(
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun PickPocketToAdjustSheet(
+    bankName: String,
+    pockets: List<PocketUiItem>,
+    hideBalance: Boolean,
+    onDismiss: () -> Unit,
+    onSelectPocket: (PocketUiItem) -> Unit
+) {
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        containerColor = MaterialTheme.colorScheme.surface
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 28.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Text(
+                "Sesuaikan Saldo Kantong",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.ExtraBold
+            )
+            Text(
+                "Pilih kantong $bankName yang ingin disesuaikan saldonya.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Spacer(Modifier.height(2.dp))
+            pockets.forEach { item ->
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(16.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.42f)),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)),
+                    elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
+                    onClick = { onSelectPocket(item) }
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(item.pocket.icon.ifBlank { "💰" }, fontSize = 20.sp)
+                        Spacer(Modifier.width(12.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                item.pocket.name,
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                item.accountName,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        Text(
+                            if (hideBalance) "Rp ••••••" else formatRupiah(item.balance),
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
 // ---------- Form Sheet: Tambah / Edit Kantong ----------
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
@@ -1366,6 +1486,8 @@ private fun EmptyVaultCard(
 private fun PocketFormSheet(
     bankName: String,
     initial: BankPocketEntity?,
+    currentBalance: Double? = null,
+    onAdjustBalance: (() -> Unit)? = null,
     sourceAccounts: List<String>,
     onDismiss: () -> Unit,
     onSave: (BankPocketEntity) -> Unit,
@@ -1422,6 +1544,46 @@ private fun PocketFormSheet(
                 if (onDelete != null) {
                     IconButton(onClick = onDelete) {
                         Icon(Icons.Default.Delete, contentDescription = "Hapus", tint = Rose600)
+                    }
+                }
+            }
+
+            if (initial != null && currentBalance != null && onAdjustBalance != null) {
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(14.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)),
+                    elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                "Saldo Kantong Saat Ini",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f)
+                            )
+                            Text(
+                                formatRupiah(currentBalance),
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer
+                            )
+                        }
+                        OutlinedButton(
+                            onClick = onAdjustBalance,
+                            shape = RoundedCornerShape(10.dp),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
+                        ) {
+                            Icon(Icons.Default.Tune, null, modifier = Modifier.size(14.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("Sesuaikan Saldo", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
+                        }
                     }
                 }
             }

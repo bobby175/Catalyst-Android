@@ -94,6 +94,7 @@ import com.catalyst.ai.data.ReceiptParseResult
 import com.catalyst.ai.ui.AccountLogoBadge
 import com.catalyst.ai.ui.VoiceViewModel
 import com.catalyst.ai.ui.styleForAccount
+import com.catalyst.ai.ui.CategoryIcon
 import com.catalyst.ai.ui.styleForCategory
 import com.catalyst.ai.ui.theme.Berry100
 import com.catalyst.ai.ui.theme.Berry50
@@ -824,7 +825,7 @@ private fun VoicePreviewCard(
                         .background(catStyle.background),
                     contentAlignment = Alignment.Center
                 ) {
-                    Icon(catStyle.icon, contentDescription = null, tint = catStyle.tint)
+                    CategoryIcon(catStyle, tint = catStyle.tint, modifier = Modifier.size(22.dp))
                 }
                 Spacer(Modifier.width(12.dp))
                 Column(Modifier.weight(1f)) {

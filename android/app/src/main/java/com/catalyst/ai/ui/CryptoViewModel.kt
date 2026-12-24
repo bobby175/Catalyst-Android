@@ -8,7 +8,9 @@ import com.catalyst.ai.data.AppContainer
 import com.catalyst.ai.data.CryptoAssetEntity
 import com.catalyst.ai.data.CryptoRepository
 import com.catalyst.ai.data.SettingsRepository
+import com.catalyst.ai.network.CryptoChartPoint
 import com.catalyst.ai.network.CryptoCoinMeta
+import com.catalyst.ai.network.CryptoMarketClient
 import com.catalyst.ai.network.CryptoMarketQuote
 import com.catalyst.ai.network.PopularCryptoCatalog
 import com.catalyst.ai.worker.CryptoAlertWorker
@@ -52,7 +54,7 @@ data class CryptoDetailUiState(
     val asset: CryptoAssetEntity? = null,
     val quote: CryptoMarketQuote? = null,
     val rangeDays: String = "7",
-    val chartPoints: List<Double> = emptyList(),
+    val chartPoints: List<CryptoChartPoint> = emptyList(),
     val chartLoading: Boolean = false
 )
 
@@ -81,8 +83,8 @@ class CryptoViewModel(
     private var searchJob: Job? = null
 
     private val _detailCoinId = MutableStateFlow("")
-    private val _detailRangeDays = MutableStateFlow("7")
-    private val _chartPoints = MutableStateFlow<List<Double>>(emptyList())
+    private val _detailRangeDays = MutableStateFlow("1")
+    private val _chartPoints = MutableStateFlow<List<CryptoChartPoint>>(emptyList())
     private val _chartLoading = MutableStateFlow(false)
 
     private data class PrefsTuple(
@@ -181,8 +183,13 @@ class CryptoViewModel(
         val quote = _popularQuotes.value[coinId.lowercase()]
         val effectivePts = when {
             pts.isNotEmpty() -> pts
-            found?.sparklinePoints()?.isNotEmpty() == true -> found.sparklinePoints()
-            quote?.sparkline7d?.isNotEmpty() == true -> quote.sparkline7d
+            found?.sparklinePoints()?.isNotEmpty() == true ->
+                CryptoMarketClient.synthesizeSparklineChartPoints(
+                    prices = found.sparklinePoints(),
+                    endTimestampMs = found.priceUpdatedAt
+                )
+            quote?.sparkline7d?.isNotEmpty() == true ->
+                CryptoMarketClient.synthesizeSparklineChartPoints(prices = quote.sparkline7d)
             else -> emptyList()
         }
         CryptoDetailUiState(
@@ -365,6 +372,9 @@ class CryptoViewModel(
 
     fun openDetail(coinId: String) {
         val clean = coinId.trim().lowercase()
+        if (_detailCoinId.value != clean) {
+            _chartPoints.value = emptyList()
+        }
         _detailCoinId.value = clean
         if (clean.isNotBlank() && _popularQuotes.value[clean] == null) {
             refreshPrices(force = false)
@@ -380,7 +390,7 @@ class CryptoViewModel(
             _chartLoading.value = true
             repo.fetchChart(clean, days)
                 .onSuccess { pts ->
-                    if (pts.isNotEmpty()) {
+                    if (pts.isNotEmpty() && _detailCoinId.value == clean && _detailRangeDays.value == days) {
                         _chartPoints.value = pts
                     }
                 }

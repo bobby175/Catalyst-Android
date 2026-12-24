@@ -97,6 +97,7 @@ import com.catalyst.ai.ui.StatsState
 import com.catalyst.ai.ui.StatsViewModel
 import com.catalyst.ai.ui.WalletStat
 import com.catalyst.ai.ui.styleForAccount
+import com.catalyst.ai.ui.CategoryIcon
 import com.catalyst.ai.ui.styleForCategory
 import com.catalyst.ai.ui.theme.Amber500
 import com.catalyst.ai.ui.theme.Berry600
@@ -1139,7 +1140,7 @@ private fun WalletBreakdownCard(wallets: List<WalletStat>, hideBalance: Boolean)
                                 .background(style.background),
                             contentAlignment = Alignment.Center
                         ) {
-                            Icon(style.icon, null, tint = style.tint, modifier = Modifier.size(18.dp))
+                            Icon(style.icon, contentDescription = null, tint = style.tint, modifier = Modifier.size(18.dp))
                         }
                         Spacer(Modifier.width(10.dp))
                         Column(Modifier.weight(1f)) {
@@ -1282,7 +1283,7 @@ private fun MonthCompareCard(items: List<CategoryCompareItem>, hideBalance: Bool
                                 .background(cs.background),
                             contentAlignment = Alignment.Center
                         ) {
-                            Icon(cs.icon, null, tint = cs.tint, modifier = Modifier.size(18.dp))
+                            CategoryIcon(cs, tint = cs.tint, modifier = Modifier.size(18.dp))
                         }
                         Spacer(Modifier.width(10.dp))
                         Column(Modifier.weight(1f)) {
@@ -1859,7 +1860,7 @@ private fun CategoryRow(slice: CategorySlice, hideBalance: Boolean) {
                 .background(style.background),
             contentAlignment = Alignment.Center
         ) {
-            Icon(style.icon, null, tint = style.tint, modifier = Modifier.size(18.dp))
+            CategoryIcon(style, tint = style.tint, modifier = Modifier.size(18.dp))
         }
         Spacer(Modifier.width(10.dp))
         Column(Modifier.weight(1f)) {

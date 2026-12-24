@@ -5,9 +5,12 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -17,6 +20,7 @@ import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
@@ -31,11 +35,10 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Notifications
+import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.StarBorder
 import androidx.compose.material.icons.filled.Visibility
@@ -43,8 +46,6 @@ import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -54,9 +55,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -79,12 +80,19 @@ import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.catalyst.ai.data.CryptoAssetEntity
+import com.catalyst.ai.network.CryptoChartPoint
 import com.catalyst.ai.network.CryptoCoinMeta
 import com.catalyst.ai.network.CryptoMarketQuote
 import com.catalyst.ai.network.PopularCryptoCatalog
@@ -94,24 +102,46 @@ import com.catalyst.ai.ui.CryptoHubTab
 import com.catalyst.ai.ui.CryptoUiState
 import com.catalyst.ai.ui.CryptoViewModel
 import com.catalyst.ai.ui.theme.Amber500
-import com.catalyst.ai.ui.theme.Berry500
-import com.catalyst.ai.ui.theme.Berry600
-import com.catalyst.ai.ui.theme.Emerald100
 import com.catalyst.ai.ui.theme.Emerald500
 import com.catalyst.ai.ui.theme.Emerald700
-import com.catalyst.ai.ui.theme.Mint300
-import com.catalyst.ai.ui.theme.Orchid500
-import com.catalyst.ai.ui.theme.Rose100
 import com.catalyst.ai.ui.theme.Rose500
 import com.catalyst.ai.ui.theme.Rose600
 import com.catalyst.ai.ui.theme.Rose700
-import com.catalyst.ai.ui.theme.brandBrush
-import com.catalyst.ai.ui.theme.brandHeaderBackground
 import com.catalyst.ai.util.formatRupiah
 import java.math.BigDecimal
 import java.text.NumberFormat
+import java.text.SimpleDateFormat
+import java.util.Date
 import java.util.Locale
 import kotlin.math.abs
+import kotlin.math.roundToInt
+
+private val MarketUpGreen = Color(0xFF10B981)
+private val MarketUpGreenDark = Color(0xFF34D399)
+private val MarketDownRed = Color(0xFFEF4444)
+private val MarketDownRedDark = Color(0xFFF87171)
+
+@Composable
+private fun marketDeltaColor(isUp: Boolean): Color {
+    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    return when {
+        isUp && isDark -> MarketUpGreenDark
+        isUp -> Emerald700
+        isDark -> MarketDownRedDark
+        else -> Rose600
+    }
+}
+
+@Composable
+private fun marketLineColor(isUp: Boolean): Color {
+    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    return when {
+        isUp && isDark -> MarketUpGreenDark
+        isUp -> MarketUpGreen
+        isDark -> MarketDownRedDark
+        else -> MarketDownRed
+    }
+}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -143,8 +173,10 @@ fun CryptoScreen(
                 .fillMaxSize()
                 .padding(bottom = padding.calculateBottomPadding())
         ) {
-            CryptoHero(
-                state = state,
+            CryptoCleanTopBar(
+                currency = state.currency,
+                hideBalance = state.hideBalance,
+                refreshing = state.refreshing,
                 onBack = onBack,
                 onToggleCurrency = vm::toggleCurrency,
                 onToggleHide = vm::toggleHideBalance,
@@ -153,11 +185,15 @@ fun CryptoScreen(
 
             LazyColumn(
                 modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 32.dp),
+                contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 6.dp, bottom = 36.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
+                item(key = "portfolio-summary") {
+                    CryptoPortfolioHeader(state = state)
+                }
+
                 item(key = "tabs") {
-                    CryptoSegmentedTabs(
+                    CryptoCleanTabs(
                         selected = state.tab,
                         portfolioCount = state.holdings.size,
                         watchlistCount = state.watchlist.size,
@@ -184,29 +220,34 @@ fun CryptoScreen(
                                 vm.searchCoins("")
                                 showAddSheet = true
                             },
-                            modifier = Modifier.height(44.dp),
-                            shape = CircleShape,
+                            modifier = Modifier.height(42.dp),
+                            shape = RoundedCornerShape(12.dp),
                             contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
-                            colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary)
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = MaterialTheme.colorScheme.onSurface,
+                                contentColor = MaterialTheme.colorScheme.surface
+                            )
                         ) {
-                            Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(17.dp))
                             Spacer(Modifier.width(4.dp))
-                            Text("Tambah", fontWeight = FontWeight.SemiBold)
+                            Text("Koin", fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.labelLarge)
                         }
                     }
                 }
 
                 state.lastError?.let { err ->
                     item(key = "error-banner") {
-                        Card(
-                            shape = RoundedCornerShape(14.dp),
-                            colors = CardDefaults.cardColors(containerColor = Rose100)
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.6f)
                         ) {
                             Text(
-                                text = "Info harga: $err (menampilkan data cache terakhir)",
+                                text = "Info harga: $err (menampilkan cache terakhir)",
                                 style = MaterialTheme.typography.labelSmall,
-                                color = Rose700,
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                                color = MaterialTheme.colorScheme.onErrorContainer,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 8.dp)
                             )
                         }
                     }
@@ -215,10 +256,11 @@ fun CryptoScreen(
                 val list = if (state.tab == CryptoHubTab.PORTFOLIO) state.holdings else state.watchlist
                 if (list.isEmpty()) {
                     item(key = "empty-info") {
-                        Card(
-                            shape = RoundedCornerShape(18.dp),
-                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f))
+                        Surface(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(16.dp),
+                            color = MaterialTheme.colorScheme.surface,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f))
                         ) {
                             Column(
                                 modifier = Modifier
@@ -228,7 +270,7 @@ fun CryptoScreen(
                             ) {
                                 Text(
                                     text = if (state.tab == CryptoHubTab.PORTFOLIO) {
-                                        "Belum ada aset crypto di portofolio"
+                                        "Belum ada posisi aset"
                                     } else {
                                         "Watchlist masih kosong"
                                     },
@@ -237,21 +279,21 @@ fun CryptoScreen(
                                 )
                                 Spacer(Modifier.height(4.dp))
                                 Text(
-                                    text = "Ketuk + Tambah atau pilih koin populer di bawah untuk pantau harga & catat kepemilikan.",
+                                    text = "Tambahkan koin untuk memantau grafik real-time atau mencatat pembelian.",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
-                                Spacer(Modifier.height(10.dp))
+                                Spacer(Modifier.height(12.dp))
                                 OutlinedButton(
                                     onClick = {
                                         vm.searchCoins("")
                                         showAddSheet = true
                                     },
-                                    shape = RoundedCornerShape(12.dp)
+                                    shape = RoundedCornerShape(10.dp)
                                 ) {
                                     Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
                                     Spacer(Modifier.width(6.dp))
-                                    Text("Pilih Koin")
+                                    Text("Tambah Koin")
                                 }
                             }
                         }
@@ -260,20 +302,22 @@ fun CryptoScreen(
                     if (state.popularPreview.isNotEmpty()) {
                         item(key = "popular-header") {
                             Text(
-                                text = "Harga Pasar Populer (Live)",
-                                style = MaterialTheme.typography.labelLarge,
+                                text = "PASAR POPULER",
+                                style = MaterialTheme.typography.labelSmall,
                                 fontWeight = FontWeight.Bold,
+                                letterSpacing = 0.8.sp,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.padding(top = 4.dp)
+                                modifier = Modifier.padding(top = 6.dp)
                             )
                         }
                         items(state.popularPreview, key = { "pop-${it.coinId}" }) { quote ->
                             val meta = PopularCryptoCatalog.findMeta(quote.coinId, quote.symbol)
                                 ?: CryptoCoinMeta(quote.coinId, quote.symbol, quote.name)
-                            CryptoPreviewQuoteCard(
+                            CryptoMarketPreviewRow(
                                 quote = quote,
                                 currency = state.currency,
                                 accentColor = Color(meta.accentHex),
+                                onOpen = { onOpenDetail(quote.coinId) },
                                 onWatch = { vm.addToWatchlist(meta) },
                                 onBuy = {
                                     buyMetaTarget = meta
@@ -284,7 +328,7 @@ fun CryptoScreen(
                     }
                 } else {
                     items(list, key = { it.id }) { asset ->
-                        CryptoAssetCard(
+                        CryptoAssetRow(
                             asset = asset,
                             currency = state.currency,
                             usdToIdr = state.usdToIdr,
@@ -333,136 +377,178 @@ fun CryptoScreen(
 }
 
 @Composable
-private fun CryptoHero(
-    state: CryptoUiState,
+private fun CryptoCleanTopBar(
+    currency: CryptoCurrencyDisplay,
+    hideBalance: Boolean,
+    refreshing: Boolean,
     onBack: () -> Unit,
     onToggleCurrency: () -> Unit,
     onToggleHide: () -> Unit,
     onRefresh: () -> Unit
 ) {
     val statusBars = WindowInsets.statusBars.asPaddingValues()
-    Box(
+    Row(
         modifier = Modifier
             .fillMaxWidth()
-            .brandHeaderBackground(RoundedCornerShape(bottomStart = 28.dp, bottomEnd = 28.dp))
-            .padding(top = statusBars.calculateTopPadding())
-            .padding(horizontal = 16.dp)
-            .padding(bottom = 16.dp)
+            .padding(top = statusBars.calculateTopPadding() + 4.dp, start = 8.dp, end = 12.dp, bottom = 4.dp),
+        verticalAlignment = Alignment.CenterVertically
     ) {
-        Column(Modifier.fillMaxWidth()) {
+        IconButton(onClick = onBack, modifier = Modifier.size(38.dp)) {
+            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Kembali")
+        }
+        Spacer(Modifier.width(4.dp))
+        Text(
+            text = "Crypto",
+            style = MaterialTheme.typography.titleLarge.copy(fontSize = 20.sp),
+            fontWeight = FontWeight.Bold,
+            modifier = Modifier.weight(1f)
+        )
+        Surface(
+            onClick = onToggleCurrency,
+            shape = RoundedCornerShape(10.dp),
+            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+        ) {
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier.padding(2.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                IconButton(onClick = onBack, modifier = Modifier.size(36.dp)) {
-                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Kembali", tint = Color.White)
-                }
-                Spacer(Modifier.width(4.dp))
-                Text(
-                    text = "Pantau Crypto",
-                    color = Color.White,
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
-                    modifier = Modifier.weight(1f)
-                )
-                CurrencyTogglePill(
-                    selected = state.currency,
-                    onToggle = onToggleCurrency
-                )
-                IconButton(onClick = onToggleHide, modifier = Modifier.size(36.dp)) {
-                    Icon(
-                        if (state.hideBalance) Icons.Default.VisibilityOff else Icons.Default.Visibility,
-                        contentDescription = "Sembunyikan",
-                        tint = Color.White
-                    )
-                }
-                IconButton(onClick = onRefresh, enabled = !state.refreshing, modifier = Modifier.size(36.dp)) {
-                    if (state.refreshing) {
-                        CircularProgressIndicator(color = Color.White, strokeWidth = 2.dp, modifier = Modifier.size(18.dp))
-                    } else {
-                        Icon(Icons.Default.Refresh, contentDescription = "Refresh Harga", tint = Color.White)
+                CryptoCurrencyDisplay.entries.forEach { cur ->
+                    val active = cur == currency
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(if (active) MaterialTheme.colorScheme.surface else Color.Transparent)
+                            .padding(horizontal = 8.dp, vertical = 4.dp)
+                    ) {
+                        Text(
+                            text = cur.code,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                            color = if (active) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant
+                        )
                     }
                 }
             }
-
-            Spacer(Modifier.height(10.dp))
-
-            Box(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(999.dp))
-                    .background(Color.White.copy(alpha = 0.16f))
-                    .padding(horizontal = 10.dp, vertical = 3.dp)
-            ) {
-                Text(
-                    text = "Total Aset Crypto",
-                    color = Color.White.copy(alpha = 0.92f),
-                    style = MaterialTheme.typography.labelSmall
-                )
-            }
-            Spacer(Modifier.height(4.dp))
-            val displayTotal = when {
-                state.hideBalance && state.currency == CryptoCurrencyDisplay.IDR -> "Rp ••••••"
-                state.hideBalance -> "$ ••••••"
-                state.currency == CryptoCurrencyDisplay.IDR -> formatRupiah(state.totalAssetIdr)
-                else -> formatUsd(state.totalAssetUsd)
-            }
-            Text(
-                text = displayTotal,
-                color = Color.White,
-                style = MaterialTheme.typography.displayMedium.copy(fontSize = 30.sp, lineHeight = 34.sp),
-                fontWeight = FontWeight.ExtraBold,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
+        }
+        IconButton(onClick = onToggleHide, modifier = Modifier.size(36.dp)) {
+            Icon(
+                if (hideBalance) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                contentDescription = "Sembunyikan",
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(20.dp)
             )
-
-            Spacer(Modifier.height(6.dp))
-            val is24hUp = state.totalChange24hPct >= 0.0
-            val change24hAmt = if (state.currency == CryptoCurrencyDisplay.IDR) {
-                formatSignedRupiah(state.totalChange24hIdr)
+        }
+        IconButton(onClick = onRefresh, enabled = !refreshing, modifier = Modifier.size(36.dp)) {
+            if (refreshing) {
+                CircularProgressIndicator(strokeWidth = 2.dp, modifier = Modifier.size(17.dp))
             } else {
-                formatSignedUsd(state.totalChange24hIdr / state.usdToIdr.coerceAtLeast(1.0))
-            }
-            Box(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(999.dp))
-                    .background(if (is24hUp) Mint300.copy(alpha = 0.25f) else Rose100.copy(alpha = 0.28f))
-                    .padding(horizontal = 10.dp, vertical = 3.dp)
-            ) {
-                Text(
-                    text = if (state.hideBalance) "•••• (24j)" else "$change24hAmt (${formatSignedPct(state.totalChange24hPct)}) · 24j",
-                    color = Color.White,
-                    style = MaterialTheme.typography.labelSmall,
-                    fontWeight = FontWeight.SemiBold
+                Icon(
+                    Icons.Default.Refresh,
+                    contentDescription = "Segarkan",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(20.dp)
                 )
             }
-            Spacer(Modifier.height(4.dp))
-            Text(
-                text = "Sumber: ${state.priceSource} · 1 USD = ${formatRupiah(state.usdToIdr)}",
-                color = Color.White.copy(alpha = 0.82f),
-                style = MaterialTheme.typography.labelSmall
-            )
+        }
+    }
+}
 
-            Spacer(Modifier.height(12.dp))
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                GlassStatBox(
-                    modifier = Modifier.weight(1f),
-                    label = "Modal Beli",
-                    value = if (state.hideBalance) "••••" else formatDisplayAmount(
+@Composable
+private fun CryptoPortfolioHeader(state: CryptoUiState) {
+    val displayTotal = when {
+        state.hideBalance && state.currency == CryptoCurrencyDisplay.IDR -> "Rp ••••••"
+        state.hideBalance -> "$ ••••••"
+        state.currency == CryptoCurrencyDisplay.IDR -> formatRupiah(state.totalAssetIdr)
+        else -> formatUsd(state.totalAssetUsd)
+    }
+    val is24hUp = state.totalChange24hPct >= 0.0
+    val deltaColor = marketDeltaColor(is24hUp)
+    val change24hAmt = if (state.currency == CryptoCurrencyDisplay.IDR) {
+        formatSignedRupiah(state.totalChange24hIdr)
+    } else {
+        formatSignedUsd(state.totalChange24hIdr / state.usdToIdr.coerceAtLeast(1.0))
+    }
+
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Text(
+            text = "TOTAL PORTOFOLIO",
+            style = MaterialTheme.typography.labelSmall,
+            letterSpacing = 0.9.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Spacer(Modifier.height(4.dp))
+        Text(
+            text = displayTotal,
+            style = MaterialTheme.typography.headlineLarge.copy(
+                fontSize = 31.sp,
+                lineHeight = 36.sp,
+                fontFeatureSettings = "tnum"
+            ),
+            fontWeight = FontWeight.Bold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+        Spacer(Modifier.height(4.dp))
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Text(
+                text = if (state.hideBalance) "•••• (24j)"
+                else "${if (is24hUp) "▲" else "▼"} $change24hAmt (${formatSignedPct(state.totalChange24hPct)})",
+                style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                fontWeight = FontWeight.SemiBold,
+                color = deltaColor
+            )
+            Text(
+                text = "24 jam",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+
+        Spacer(Modifier.height(14.dp))
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
+        Spacer(Modifier.height(12.dp))
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(16.dp)
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text(
+                    text = "Modal Beli",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    text = if (state.hideBalance) "••••" else formatDisplayAmount(
                         state.totalCostIdr,
                         state.totalCostIdr / state.usdToIdr.coerceAtLeast(1.0),
                         state.currency
                     ),
-                    valueColor = Color.White
+                    style = MaterialTheme.typography.titleSmall.copy(fontFeatureSettings = "tnum"),
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
-                val profitColor = if (state.totalProfitIdr >= 0) Mint300 else Rose100
-                GlassStatBox(
-                    modifier = Modifier.weight(1f),
-                    label = "Total Profit",
-                    value = if (state.hideBalance) {
+            }
+            Column(Modifier.weight(1f)) {
+                Text(
+                    text = "Untung / Rugi",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(Modifier.height(2.dp))
+                val pnlUp = state.totalProfitIdr >= 0.0
+                Text(
+                    text = if (state.hideBalance) {
                         "••••"
+                    } else if (state.totalCostIdr <= 0.0) {
+                        "—"
                     } else {
                         val amt = if (state.currency == CryptoCurrencyDisplay.IDR) {
                             formatSignedRupiah(state.totalProfitIdr)
@@ -471,78 +557,26 @@ private fun CryptoHero(
                         }
                         "$amt (${formatSignedPct(state.totalProfitPct)})"
                     },
-                    valueColor = profitColor
+                    style = MaterialTheme.typography.titleSmall.copy(fontFeatureSettings = "tnum"),
+                    fontWeight = FontWeight.Bold,
+                    color = if (state.totalCostIdr > 0.0) marketDeltaColor(pnlUp) else MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
         }
-    }
-}
 
-@Composable
-private fun CurrencyTogglePill(
-    selected: CryptoCurrencyDisplay,
-    onToggle: () -> Unit
-) {
-    Row(
-        modifier = Modifier
-            .clip(RoundedCornerShape(999.dp))
-            .background(Color.White.copy(alpha = 0.2f))
-            .clickable(onClick = onToggle)
-            .padding(3.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        CryptoCurrencyDisplay.entries.forEach { cur ->
-            val active = cur == selected
-            Box(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(999.dp))
-                    .background(if (active) Color.White else Color.Transparent)
-                    .padding(horizontal = 8.dp, vertical = 3.dp)
-            ) {
-                Text(
-                    text = cur.code,
-                    color = if (active) Berry600 else Color.White,
-                    style = MaterialTheme.typography.labelSmall,
-                    fontWeight = FontWeight.Bold
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun GlassStatBox(
-    modifier: Modifier = Modifier,
-    label: String,
-    value: String,
-    valueColor: Color
-) {
-    Column(
-        modifier = modifier
-            .clip(RoundedCornerShape(14.dp))
-            .background(Color.White.copy(alpha = 0.16f))
-            .border(1.dp, Color.White.copy(alpha = 0.25f), RoundedCornerShape(14.dp))
-            .padding(horizontal = 12.dp, vertical = 9.dp)
-    ) {
+        Spacer(Modifier.height(8.dp))
         Text(
-            text = label,
-            color = Color.White.copy(alpha = 0.85f),
-            style = MaterialTheme.typography.labelSmall
-        )
-        Spacer(Modifier.height(2.dp))
-        Text(
-            text = value,
-            color = valueColor,
-            style = MaterialTheme.typography.labelLarge,
-            fontWeight = FontWeight.Bold,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
+            text = "${state.priceSource} · 1 USD = ${formatRupiah(state.usdToIdr)}",
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.78f)
         )
     }
 }
 
 @Composable
-private fun CryptoSegmentedTabs(
+private fun CryptoCleanTabs(
     selected: CryptoHubTab,
     portfolioCount: Int,
     watchlistCount: Int,
@@ -551,9 +585,9 @@ private fun CryptoSegmentedTabs(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(999.dp))
-            .background(MaterialTheme.colorScheme.surfaceVariant)
-            .padding(4.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f))
+            .padding(3.dp)
     ) {
         listOf(
             CryptoHubTab.PORTFOLIO to "Portofolio ($portfolioCount)",
@@ -563,15 +597,15 @@ private fun CryptoSegmentedTabs(
             Box(
                 modifier = Modifier
                     .weight(1f)
-                    .clip(RoundedCornerShape(999.dp))
+                    .clip(RoundedCornerShape(9.dp))
                     .background(if (active) MaterialTheme.colorScheme.surface else Color.Transparent)
                     .clickable { onSelect(tab) }
-                    .padding(vertical = 9.dp),
+                    .padding(vertical = 8.dp),
                 contentAlignment = Alignment.Center
             ) {
                 Text(
                     text = title,
-                    color = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = if (active) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
                     style = MaterialTheme.typography.labelLarge,
                     fontWeight = if (active) FontWeight.Bold else FontWeight.Medium
                 )
@@ -581,7 +615,7 @@ private fun CryptoSegmentedTabs(
 }
 
 @Composable
-private fun CryptoAssetCard(
+private fun CryptoAssetRow(
     asset: CryptoAssetEntity,
     currency: CryptoCurrencyDisplay,
     usdToIdr: Double,
@@ -589,64 +623,54 @@ private fun CryptoAssetCard(
     onClick: () -> Unit
 ) {
     val meta = PopularCryptoCatalog.findMeta(asset.coinId, asset.symbol)
-    val accent = Color(meta?.accentHex ?: 0xFF8E5BD8)
+    val accent = Color(meta?.accentHex ?: 0xFF64748B)
     val isUp = asset.change24hPct >= 0.0
     val unitPriceUsd = asset.lastPriceUsd.takeIf { it > 0.0 } ?: (asset.lastPriceIdr / usdToIdr.coerceAtLeast(1.0))
 
-    Card(
-        shape = RoundedCornerShape(18.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)),
-        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(14.dp),
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)),
         onClick = onClick
     ) {
-        Column(Modifier.padding(14.dp)) {
+        Column(Modifier.padding(horizontal = 14.dp, vertical = 12.dp)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                CoinBadgeCircle(symbol = asset.symbol, accent = accent)
+                CoinBadgeCircle(symbol = asset.symbol, accent = accent, sizeDp = 38)
                 Spacer(Modifier.width(10.dp))
                 Column(Modifier.weight(1f)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                         Text(
-                            text = asset.name,
+                            text = asset.symbol,
                             style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
+                            fontWeight = FontWeight.Bold
                         )
-                        Spacer(Modifier.width(6.dp))
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(6.dp))
-                                .background(MaterialTheme.colorScheme.surfaceVariant)
-                                .padding(horizontal = 6.dp, vertical = 1.dp)
-                        ) {
-                            Text(
-                                text = asset.symbol,
-                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
-                                fontWeight = FontWeight.SemiBold,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                        if (asset.alertEnabled) {
+                            Icon(
+                                Icons.Default.NotificationsActive,
+                                contentDescription = "Alert aktif",
+                                tint = Amber500,
+                                modifier = Modifier.size(13.dp)
                             )
                         }
                     }
                     Text(
-                        text = buildString {
-                            if (asset.marketCapRank > 0) append("Rank #${asset.marketCapRank}")
-                            else append(asset.priceSource.ifBlank { "Live" })
-                            if (asset.alertEnabled) append(" · 🔔 Alert")
-                        },
+                        text = asset.name,
                         style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
                 SparklineMiniChart(
                     points = asset.sparklinePoints(),
                     positive = isUp,
                     modifier = Modifier
-                        .width(62.dp)
-                        .height(28.dp)
+                        .width(56.dp)
+                        .height(24.dp)
                 )
                 Spacer(Modifier.width(10.dp))
                 Column(horizontalAlignment = Alignment.End) {
@@ -656,19 +680,22 @@ private fun CryptoAssetCard(
                         } else {
                             "—"
                         },
-                        style = MaterialTheme.typography.titleSmall,
+                        style = MaterialTheme.typography.titleSmall.copy(fontFeatureSettings = "tnum"),
                         fontWeight = FontWeight.Bold
                     )
-                    Spacer(Modifier.height(2.dp))
-                    ChangePercentPill(pct = asset.change24hPct)
+                    Text(
+                        text = "${if (isUp) "+" else ""}${String.format(Locale.forLanguageTag("id-ID"), "%.2f%%", asset.change24hPct)}",
+                        style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                        fontWeight = FontWeight.SemiBold,
+                        color = marketDeltaColor(isUp)
+                    )
                 }
             }
 
-            Spacer(Modifier.height(10.dp))
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
-            Spacer(Modifier.height(8.dp))
-
             if (asset.isHolding) {
+                Spacer(Modifier.height(10.dp))
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+                Spacer(Modifier.height(8.dp))
                 val pnlUp = asset.profitLossIdr >= 0.0
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -676,12 +703,9 @@ private fun CryptoAssetCard(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = if (hideBalance) {
-                            "•••• ${asset.symbol}"
-                        } else {
-                            "${formatCoinQty(asset.quantity)} ${asset.symbol} · Modal ${shortRupiahCompact(asset.costBasisIdr)}"
-                        },
-                        style = MaterialTheme.typography.labelSmall,
+                        text = if (hideBalance) "•••• ${asset.symbol}"
+                        else "${formatCoinQty(asset.quantity)} ${asset.symbol} · Avg ${shortRupiahCompact(asset.avgBuyPriceIdr)}",
+                        style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
@@ -699,73 +723,70 @@ private fun CryptoAssetCard(
                             )
                             if (asset.costBasisIdr > 0.0) "$valText (${formatSignedPct(asset.profitLossPct)})" else valText
                         },
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = if (asset.costBasisIdr > 0.0) {
-                            if (pnlUp) Emerald700 else Rose600
-                        } else {
-                            MaterialTheme.colorScheme.onSurface
-                        }
+                        style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                        fontWeight = FontWeight.SemiBold,
+                        color = if (asset.costBasisIdr > 0.0) marketDeltaColor(pnlUp) else MaterialTheme.colorScheme.onSurface
                     )
                 }
-            } else {
-                Text(
-                    text = "Watchlist · Ketuk untuk lihat grafik & catat aset",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
             }
         }
     }
 }
 
 @Composable
-private fun CryptoPreviewQuoteCard(
+private fun CryptoMarketPreviewRow(
     quote: CryptoMarketQuote,
     currency: CryptoCurrencyDisplay,
     accentColor: Color,
+    onOpen: () -> Unit,
     onWatch: () -> Unit,
     onBuy: () -> Unit
 ) {
-    Card(
-        shape = RoundedCornerShape(18.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f))
+    val isUp = quote.change24hPct >= 0.0
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(14.dp),
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)),
+        onClick = onOpen
     ) {
         Column(Modifier.padding(14.dp)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                CoinBadgeCircle(symbol = quote.symbol, accent = accentColor)
+                CoinBadgeCircle(symbol = quote.symbol, accent = accentColor, sizeDp = 36)
                 Spacer(Modifier.width(10.dp))
                 Column(Modifier.weight(1f)) {
+                    Text(quote.symbol, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                     Text(
-                        text = "${quote.name} (${quote.symbol})",
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Text(
-                        text = if (quote.marketCapRank > 0) "Rank #${quote.marketCapRank} · ${quote.source}" else quote.source,
+                        text = quote.name,
                         style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
                 SparklineMiniChart(
                     points = quote.sparkline7d,
-                    positive = quote.change24hPct >= 0.0,
+                    positive = isUp,
                     modifier = Modifier
-                        .width(58.dp)
-                        .height(26.dp)
+                        .width(54.dp)
+                        .height(24.dp)
                 )
-                Spacer(Modifier.width(8.dp))
+                Spacer(Modifier.width(10.dp))
                 Column(horizontalAlignment = Alignment.End) {
                     Text(
                         text = formatDisplayAmount(quote.priceIdr, quote.priceUsd, currency),
-                        style = MaterialTheme.typography.titleSmall,
+                        style = MaterialTheme.typography.titleSmall.copy(fontFeatureSettings = "tnum"),
                         fontWeight = FontWeight.Bold
                     )
-                    ChangePercentPill(pct = quote.change24hPct)
+                    Text(
+                        text = formatSignedPct(quote.change24hPct),
+                        style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                        fontWeight = FontWeight.SemiBold,
+                        color = marketDeltaColor(isUp)
+                    )
                 }
             }
             Spacer(Modifier.height(10.dp))
@@ -773,22 +794,24 @@ private fun CryptoPreviewQuoteCard(
                 OutlinedButton(
                     onClick = onWatch,
                     modifier = Modifier.weight(1f),
-                    shape = RoundedCornerShape(12.dp),
-                    contentPadding = PaddingValues(vertical = 8.dp)
+                    shape = RoundedCornerShape(10.dp),
+                    contentPadding = PaddingValues(vertical = 7.dp)
                 ) {
-                    Icon(Icons.Default.StarBorder, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Icon(Icons.Default.StarBorder, contentDescription = null, modifier = Modifier.size(15.dp))
                     Spacer(Modifier.width(4.dp))
                     Text("Pantau", style = MaterialTheme.typography.labelMedium)
                 }
                 Button(
                     onClick = onBuy,
                     modifier = Modifier.weight(1f),
-                    shape = RoundedCornerShape(12.dp),
-                    contentPadding = PaddingValues(vertical = 8.dp)
+                    shape = RoundedCornerShape(10.dp),
+                    contentPadding = PaddingValues(vertical = 7.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.onSurface,
+                        contentColor = MaterialTheme.colorScheme.surface
+                    )
                 ) {
-                    Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(4.dp))
-                    Text("Catat Aset", style = MaterialTheme.typography.labelMedium)
+                    Text("Catat Beli", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
                 }
             }
         }
@@ -810,6 +833,7 @@ fun CryptoDetailScreen(
     var showSellDialog by remember { mutableStateOf(false) }
     var showEditDialog by remember { mutableStateOf(false) }
     var showDeleteConfirm by remember { mutableStateOf(false) }
+    var scrubbedIndex by remember(coinId, detail.rangeDays, detail.chartPoints.size) { mutableStateOf<Int?>(null) }
 
     LaunchedEffect(coinId) {
         vm.openDetail(coinId)
@@ -824,14 +848,44 @@ fun CryptoDetailScreen(
     val asset = detail.asset
     val quote = detail.quote
     val meta = PopularCryptoCatalog.findMeta(coinId, asset?.symbol ?: quote?.symbol.orEmpty())
-    val accent = Color(meta?.accentHex ?: 0xFF8E5BD8)
+    val accent = Color(meta?.accentHex ?: 0xFF64748B)
     val symbol = asset?.symbol ?: quote?.symbol ?: meta?.symbol ?: coinId.uppercase()
     val name = asset?.name ?: quote?.name ?: meta?.name ?: coinId
-    val priceIdr = asset?.lastPriceIdr?.takeIf { it > 0 } ?: quote?.priceIdr ?: 0.0
-    val change24h = asset?.change24hPct ?: quote?.change24hPct ?: 0.0
-    val high24h = asset?.high24hIdr?.takeIf { it > 0 } ?: quote?.high24hIdr ?: priceIdr
-    val low24h = asset?.low24hIdr?.takeIf { it > 0 } ?: quote?.low24hIdr ?: priceIdr
+    val livePriceIdr = asset?.lastPriceIdr?.takeIf { it > 0 } ?: quote?.priceIdr ?: 0.0
+    val liveChange24h = asset?.change24hPct ?: quote?.change24hPct ?: 0.0
+    val high24h = asset?.high24hIdr?.takeIf { it > 0 } ?: quote?.high24hIdr ?: livePriceIdr
+    val low24h = asset?.low24hIdr?.takeIf { it > 0 } ?: quote?.low24hIdr ?: livePriceIdr
     val source = asset?.priceSource?.ifBlank { null } ?: quote?.source ?: state.priceSource
+
+    val pts = detail.chartPoints
+    val activePoint = scrubbedIndex?.let { idx -> pts.getOrNull(idx) }
+    val firstPointPrice = pts.firstOrNull()?.priceIdr ?: livePriceIdr
+    val lastPointPrice = pts.lastOrNull()?.priceIdr ?: livePriceIdr
+
+    val shownPriceIdr = activePoint?.priceIdr ?: livePriceIdr
+    val shownPriceUsd = shownPriceIdr / state.usdToIdr.coerceAtLeast(1.0)
+    val rangeDeltaIdr = if (activePoint != null) {
+        activePoint.priceIdr - firstPointPrice
+    } else if (pts.size >= 2 && detail.rangeDays != "1") {
+        lastPointPrice - firstPointPrice
+    } else {
+        val denom = 1.0 + (liveChange24h / 100.0)
+        if (denom > 0.05) livePriceIdr - (livePriceIdr / denom) else 0.0
+    }
+    val shownDeltaPct = if (activePoint != null) {
+        if (firstPointPrice > 0.0) ((activePoint.priceIdr - firstPointPrice) / firstPointPrice) * 100.0 else 0.0
+    } else if (pts.size >= 2 && detail.rangeDays != "1") {
+        if (firstPointPrice > 0.0) ((lastPointPrice - firstPointPrice) / firstPointPrice) * 100.0 else liveChange24h
+    } else {
+        liveChange24h
+    }
+    val trendPositive = shownDeltaPct >= 0.0
+    val rangeLabel = when (detail.rangeDays) {
+        "1" -> "24 jam"
+        "7" -> "7 hari"
+        "30" -> "30 hari"
+        else -> "1 tahun"
+    }
 
     var alertEnabled by remember(asset?.id) { mutableStateOf(asset?.alertEnabled ?: false) }
     var alertHighText by remember(asset?.id) {
@@ -855,127 +909,210 @@ fun CryptoDetailScreen(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(top = statusBars.calculateTopPadding() + 6.dp, start = 8.dp, end = 8.dp, bottom = 8.dp),
+                    .padding(top = statusBars.calculateTopPadding() + 4.dp, start = 8.dp, end = 8.dp, bottom = 4.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 IconButton(onClick = onBack) {
                     Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Kembali")
                 }
-                CoinBadgeCircle(symbol = symbol, accent = accent, sizeDp = 34)
+                CoinBadgeCircle(symbol = symbol, accent = accent, sizeDp = 32)
                 Spacer(Modifier.width(10.dp))
-                Text(
-                    text = "$name ($symbol)",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f)
-                )
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        text = name,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = "$symbol · $source",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
                 if (asset == null) {
                     IconButton(onClick = {
                         vm.addToWatchlist(meta ?: CryptoCoinMeta(coinId, symbol, name))
                     }) {
-                        Icon(Icons.Default.StarBorder, contentDescription = "Tambah Watchlist", tint = Amber500)
+                        Icon(Icons.Default.StarBorder, contentDescription = "Watchlist", tint = Amber500)
                     }
                 } else {
-                    Icon(Icons.Default.Star, contentDescription = "Di Watchlist", tint = Amber500)
+                    Icon(Icons.Default.Star, contentDescription = "Watchlist", tint = Amber500, modifier = Modifier.size(20.dp))
                     IconButton(onClick = { showDeleteConfirm = true }) {
-                        Icon(Icons.Default.Delete, contentDescription = "Hapus Koin", tint = MaterialTheme.colorScheme.error)
+                        Icon(Icons.Default.Delete, contentDescription = "Hapus", tint = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
                 IconButton(onClick = {
+                    scrubbedIndex = null
                     vm.refreshPrices(force = true)
                     vm.loadChart(coinId, detail.rangeDays)
                 }) {
-                    Icon(Icons.Default.Refresh, contentDescription = "Refresh")
+                    Icon(Icons.Default.Refresh, contentDescription = "Segarkan")
+                }
+            }
+
+            // Live / Scrubbed Price Header (edge-to-edge clean layout, no heavy card clutter)
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp, vertical = 6.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = if (shownPriceIdr > 0) {
+                            formatDisplayAmount(shownPriceIdr, shownPriceUsd, state.currency)
+                        } else {
+                            "Memuat..."
+                        },
+                        style = MaterialTheme.typography.headlineMedium.copy(
+                            fontSize = 29.sp,
+                            fontFeatureSettings = "tnum"
+                        ),
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    if (activePoint != null) {
+                        Surface(
+                            onClick = { scrubbedIndex = null },
+                            shape = RoundedCornerShape(8.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant
+                        ) {
+                            Text(
+                                text = "Live",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                            )
+                        }
+                    }
+                }
+                Spacer(Modifier.height(4.dp))
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    val deltaAmtText = if (state.currency == CryptoCurrencyDisplay.IDR) {
+                        formatSignedRupiah(rangeDeltaIdr)
+                    } else {
+                        formatSignedUsd(rangeDeltaIdr / state.usdToIdr.coerceAtLeast(1.0))
+                    }
+                    Text(
+                        text = "${if (trendPositive) "▲" else "▼"} $deltaAmtText (${formatSignedPct(shownDeltaPct)})",
+                        style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"),
+                        fontWeight = FontWeight.SemiBold,
+                        color = marketDeltaColor(trendPositive)
+                    )
+                }
+                Spacer(Modifier.height(3.dp))
+                Text(
+                    text = if (activePoint != null) {
+                        "Waktu: ${formatChartTimestamp(activePoint.timestampMs, detail.rangeDays)}"
+                    } else {
+                        "Periode $rangeLabel · Geser atau sentuh grafik untuk melihat jam & harga"
+                    },
+                    style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                    fontWeight = if (activePoint != null) FontWeight.SemiBold else FontWeight.Normal,
+                    color = if (activePoint != null) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+
+            Spacer(Modifier.height(6.dp))
+
+            // Interactive Scrubbable Chart
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(220.dp)
+                    .padding(horizontal = 12.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                if (detail.chartLoading && pts.isEmpty()) {
+                    CircularProgressIndicator(strokeWidth = 2.dp, modifier = Modifier.size(26.dp))
+                } else if (pts.size < 2) {
+                    Text(
+                        text = "Grafik historis belum tersedia untuk koin ini",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                } else {
+                    ScrubbablePriceChart(
+                        points = pts,
+                        rangeDays = detail.rangeDays,
+                        positive = trendPositive,
+                        selectedIndex = scrubbedIndex,
+                        onSelectIndex = { scrubbedIndex = it },
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
+            }
+
+            // Timeframe selector (clean minimal tabs)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 18.dp, vertical = 10.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                listOf("1" to "24J", "7" to "7H", "30" to "30H", "365" to "1T").forEach { (days, label) ->
+                    val active = detail.rangeDays == days
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(
+                                if (active) MaterialTheme.colorScheme.onSurface
+                                else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
+                            )
+                            .clickable {
+                                scrubbedIndex = null
+                                vm.loadChart(coinId, days)
+                            }
+                            .padding(vertical = 8.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = label,
+                            color = if (active) MaterialTheme.colorScheme.surface else MaterialTheme.colorScheme.onSurfaceVariant,
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
                 }
             }
 
             Column(
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                modifier = Modifier.padding(horizontal = 18.dp, vertical = 6.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
-                // Card 1: Harga & Grafik Interaktif
-                Card(
-                    shape = RoundedCornerShape(20.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                // Market Stats Grid
+                val rangeHigh = pts.maxOfOrNull { it.priceIdr } ?: high24h
+                val rangeLow = pts.minOfOrNull { it.priceIdr } ?: low24h
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = MaterialTheme.colorScheme.surface,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
                 ) {
-                    Column(Modifier.padding(16.dp)) {
-                        Text(
-                            text = "Harga Pasar (IDR)",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        Spacer(Modifier.height(4.dp))
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Text(
-                                text = if (priceIdr > 0) formatRupiah(priceIdr) else "Memuat...",
-                                style = MaterialTheme.typography.headlineSmall,
-                                fontWeight = FontWeight.ExtraBold
+                    Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            StatCell(
+                                modifier = Modifier.weight(1f),
+                                label = "Tertinggi ($rangeLabel)",
+                                value = if (rangeHigh > 0) formatRupiah(rangeHigh) else "—"
                             )
-                            ChangePercentPill(pct = change24h, suffix = " (24j)")
+                            StatCell(
+                                modifier = Modifier.weight(1f),
+                                label = "Terendah ($rangeLabel)",
+                                value = if (rangeLow > 0) formatRupiah(rangeLow) else "—"
+                            )
                         }
-
-                        Spacer(Modifier.height(14.dp))
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(160.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            if (detail.chartLoading && detail.chartPoints.isEmpty()) {
-                                CircularProgressIndicator(modifier = Modifier.size(28.dp))
-                            } else if (detail.chartPoints.size < 2) {
-                                Text(
-                                    text = "Grafik historis belum tersedia untuk koin ini",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            } else {
-                                InteractiveAreaPriceChart(
-                                    points = detail.chartPoints,
-                                    modifier = Modifier.fillMaxSize()
-                                )
-                            }
-                        }
-
-                        Spacer(Modifier.height(12.dp))
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            listOf("1" to "24J", "7" to "7H", "30" to "30H", "365" to "1T").forEach { (days, label) ->
-                                val active = detail.rangeDays == days
-                                Box(
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .clip(RoundedCornerShape(999.dp))
-                                        .background(
-                                            if (active) MaterialTheme.colorScheme.primary
-                                            else MaterialTheme.colorScheme.surfaceVariant
-                                        )
-                                        .clickable { vm.loadChart(coinId, days) }
-                                        .padding(vertical = 7.dp),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Text(
-                                        text = label,
-                                        color = if (active) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
-                                        style = MaterialTheme.typography.labelMedium,
-                                        fontWeight = FontWeight.Bold
-                                    )
-                                }
-                            }
-                        }
-
-                        Spacer(Modifier.height(14.dp))
-                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
-                        Spacer(Modifier.height(10.dp))
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                             StatCell(
                                 modifier = Modifier.weight(1f),
@@ -988,19 +1125,14 @@ fun CryptoDetailScreen(
                                 value = if (low24h > 0) formatRupiah(low24h) else "—"
                             )
                         }
-                        Spacer(Modifier.height(8.dp))
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                            StatCell(modifier = Modifier.weight(1f), label = "Sumber Harga", value = source)
-                            StatCell(modifier = Modifier.weight(1f), label = "Kurs USD", value = formatRupiah(state.usdToIdr))
-                        }
                     }
                 }
 
-                // Card 2: Posisi Aset Saya
-                Card(
-                    shape = RoundedCornerShape(20.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f))
+                // Posisi Aset
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = MaterialTheme.colorScheme.surface,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
                 ) {
                     Column(Modifier.padding(16.dp)) {
                         Row(
@@ -1008,66 +1140,52 @@ fun CryptoDetailScreen(
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Column {
-                                Text(
-                                    text = "Posisi Aset Saya",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                                Text(
-                                    text = "Aset $symbol Kamu",
-                                    style = MaterialTheme.typography.titleMedium,
-                                    fontWeight = FontWeight.Bold
-                                )
-                            }
+                            Text(
+                                text = "Posisi $symbol",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold
+                            )
                             if (asset != null && asset.isHolding && asset.costBasisIdr > 0.0) {
                                 val profitUp = asset.profitLossIdr >= 0.0
-                                Box(
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(999.dp))
-                                        .background(if (profitUp) Emerald100 else Rose100)
-                                        .padding(horizontal = 10.dp, vertical = 4.dp)
-                                ) {
-                                    Text(
-                                        text = "${if (profitUp) "Profit" else "Rugi"} ${formatSignedPct(asset.profitLossPct)}",
-                                        color = if (profitUp) Emerald700 else Rose700,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        fontWeight = FontWeight.Bold
-                                    )
-                                }
+                                Text(
+                                    text = "${if (profitUp) "▲" else "▼"} ${formatSignedPct(asset.profitLossPct)}",
+                                    color = marketDeltaColor(profitUp),
+                                    style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                                    fontWeight = FontWeight.Bold
+                                )
                             }
                         }
 
                         Spacer(Modifier.height(12.dp))
                         val qty = asset?.quantity ?: 0.0
-                        val currentVal = (asset?.currentValueIdr ?: 0.0)
+                        val currentVal = asset?.currentValueIdr ?: 0.0
                         val avgBuy = asset?.avgBuyPriceIdr ?: 0.0
                         val pnl = asset?.profitLossIdr ?: 0.0
 
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                             StatCell(
                                 modifier = Modifier.weight(1f),
-                                label = "Jumlah Dimiliki",
+                                label = "Jumlah",
                                 value = "${formatCoinQty(qty)} $symbol"
                             )
                             StatCell(
                                 modifier = Modifier.weight(1f),
-                                label = "Nilai Sekarang",
+                                label = "Nilai Saat Ini",
                                 value = formatRupiah(currentVal)
                             )
                         }
-                        Spacer(Modifier.height(8.dp))
+                        Spacer(Modifier.height(10.dp))
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                             StatCell(
                                 modifier = Modifier.weight(1f),
-                                label = "Harga Beli Rata-rata",
+                                label = "Harga Rata-rata",
                                 value = if (avgBuy > 0) formatRupiah(avgBuy) else "—"
                             )
                             StatCell(
                                 modifier = Modifier.weight(1f),
                                 label = "Untung / Rugi",
                                 value = if (asset != null && asset.costBasisIdr > 0) formatSignedRupiah(pnl) else "—",
-                                valueColor = if (pnl >= 0) Emerald700 else Rose600
+                                valueColor = if (asset != null && asset.costBasisIdr > 0) marketDeltaColor(pnl >= 0) else MaterialTheme.colorScheme.onSurface
                             )
                         }
 
@@ -1076,28 +1194,24 @@ fun CryptoDetailScreen(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            Box(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .clip(RoundedCornerShape(999.dp))
-                                    .background(brandBrush())
-                                    .clickable { showBuyDialog = true }
-                                    .padding(vertical = 12.dp),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Text(
-                                    text = "+ Catat Beli / Tambah",
-                                    color = Color.White,
-                                    style = MaterialTheme.typography.labelLarge,
-                                    fontWeight = FontWeight.Bold
+                            Button(
+                                onClick = { showBuyDialog = true },
+                                modifier = Modifier.weight(1f),
+                                shape = RoundedCornerShape(12.dp),
+                                contentPadding = PaddingValues(vertical = 11.dp),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = MarketUpGreen,
+                                    contentColor = Color.White
                                 )
+                            ) {
+                                Text("Catat Beli", fontWeight = FontWeight.Bold)
                             }
                             if (asset != null && asset.isHolding) {
                                 OutlinedButton(
                                     onClick = { showSellDialog = true },
                                     modifier = Modifier.weight(1f),
-                                    shape = RoundedCornerShape(999.dp),
-                                    contentPadding = PaddingValues(vertical = 12.dp)
+                                    shape = RoundedCornerShape(12.dp),
+                                    contentPadding = PaddingValues(vertical = 11.dp)
                                 ) {
                                     Text("Catat Jual", fontWeight = FontWeight.SemiBold)
                                 }
@@ -1105,60 +1219,52 @@ fun CryptoDetailScreen(
                                 OutlinedButton(
                                     onClick = { showEditDialog = true },
                                     modifier = Modifier.weight(1f),
-                                    shape = RoundedCornerShape(999.dp),
-                                    contentPadding = PaddingValues(vertical = 12.dp)
+                                    shape = RoundedCornerShape(12.dp),
+                                    contentPadding = PaddingValues(vertical = 11.dp)
                                 ) {
-                                    Text("Edit Manual", fontWeight = FontWeight.SemiBold)
+                                    Text("Edit Posisi", fontWeight = FontWeight.SemiBold)
                                 }
                             }
                         }
                         if (asset != null && asset.isHolding) {
-                            Spacer(Modifier.height(6.dp))
+                            Spacer(Modifier.height(4.dp))
                             TextButton(
                                 onClick = { showEditDialog = true },
                                 modifier = Modifier.align(Alignment.End)
                             ) {
-                                Text("Ubah jumlah / modal manual", style = MaterialTheme.typography.labelSmall)
+                                Text("Edit jumlah / harga beli manual", style = MaterialTheme.typography.labelSmall)
                             }
                         }
                     }
                 }
 
-                // Card 3: Alert Target Harga
+                // Alert Target Harga
                 if (asset != null) {
-                    Card(
-                        shape = RoundedCornerShape(20.dp),
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = MaterialTheme.colorScheme.surface,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
                     ) {
                         Column(Modifier.padding(16.dp)) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(36.dp)
-                                        .clip(CircleShape)
-                                        .background(MaterialTheme.colorScheme.primaryContainer),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Icon(
-                                        Icons.Default.Notifications,
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                }
+                                Icon(
+                                    Icons.Default.Notifications,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(20.dp)
+                                )
                                 Spacer(Modifier.width(10.dp))
                                 Column(Modifier.weight(1f)) {
                                     Text(
-                                        text = "Alert Target Harga (Opsional)",
+                                        text = "Alert Target Harga",
                                         style = MaterialTheme.typography.titleSmall,
                                         fontWeight = FontWeight.Bold
                                     )
                                     Text(
-                                        text = "Notifikasi saat harga menembus target",
+                                        text = "Notifikasi saat harga menyentuh target",
                                         style = MaterialTheme.typography.labelSmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
@@ -1176,10 +1282,10 @@ fun CryptoDetailScreen(
                                     onValueChange = { alertHighText = it.filter { ch -> ch.isDigit() } },
                                     modifier = Modifier.fillMaxWidth(),
                                     label = { Text("Target Naik (IDR)") },
-                                    placeholder = { Text("Misal: ${(priceIdr * 1.1).toLong()}") },
+                                    placeholder = { Text("Misal: ${(livePriceIdr * 1.1).toLong()}") },
                                     singleLine = true,
                                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                                    shape = RoundedCornerShape(14.dp)
+                                    shape = RoundedCornerShape(12.dp)
                                 )
                                 Spacer(Modifier.height(8.dp))
                                 OutlinedTextField(
@@ -1187,10 +1293,10 @@ fun CryptoDetailScreen(
                                     onValueChange = { alertLowText = it.filter { ch -> ch.isDigit() } },
                                     modifier = Modifier.fillMaxWidth(),
                                     label = { Text("Target Turun (IDR, opsional)") },
-                                    placeholder = { Text("Misal: ${(priceIdr * 0.9).toLong()}") },
+                                    placeholder = { Text("Misal: ${(livePriceIdr * 0.9).toLong()}") },
                                     singleLine = true,
                                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                                    shape = RoundedCornerShape(14.dp)
+                                    shape = RoundedCornerShape(12.dp)
                                 )
                             }
 
@@ -1208,9 +1314,9 @@ fun CryptoDetailScreen(
                                     )
                                 },
                                 modifier = Modifier.fillMaxWidth(),
-                                shape = RoundedCornerShape(12.dp)
+                                shape = RoundedCornerShape(10.dp)
                             ) {
-                                Text("Simpan Pengaturan Alert")
+                                Text("Simpan Alert")
                             }
                         }
                     }
@@ -1227,7 +1333,7 @@ fun CryptoDetailScreen(
             isSell = false,
             symbol = symbol,
             name = name,
-            defaultPriceIdr = priceIdr,
+            defaultPriceIdr = livePriceIdr,
             maxQty = Double.MAX_VALUE,
             accounts = vm.accountOptions(),
             onDismiss = { showBuyDialog = false },
@@ -1244,7 +1350,7 @@ fun CryptoDetailScreen(
             isSell = true,
             symbol = symbol,
             name = name,
-            defaultPriceIdr = priceIdr,
+            defaultPriceIdr = livePriceIdr,
             maxQty = asset.quantity,
             accounts = vm.accountOptions(),
             onDismiss = { showSellDialog = false },
@@ -1290,6 +1396,183 @@ fun CryptoDetailScreen(
             }
         )
     }
+}
+
+@Composable
+private fun ScrubbablePriceChart(
+    points: List<CryptoChartPoint>,
+    rangeDays: String,
+    positive: Boolean,
+    selectedIndex: Int?,
+    onSelectIndex: (Int?) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val lineColor = marketLineColor(positive)
+    val gridColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)
+    val crosshairColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.45f)
+    val surfaceColor = MaterialTheme.colorScheme.surface
+    val haptic = LocalHapticFeedback.current
+    val density = LocalDensity.current
+
+    fun indexForX(x: Float, width: Float): Int {
+        if (points.size <= 1 || width <= 0f) return 0
+        val frac = (x / width).coerceIn(0f, 1f)
+        return (frac * (points.size - 1)).roundToInt().coerceIn(0, points.lastIndex)
+    }
+
+    BoxWithConstraints(modifier = modifier) {
+        val boxWidthPx = with(density) { maxWidth.toPx() }
+        val minVal = remember(points) { points.minOfOrNull { it.priceIdr } ?: 0.0 }
+        val maxVal = remember(points) { points.maxOfOrNull { it.priceIdr } ?: 0.0 }
+        val span = (maxVal - minVal).takeIf { it > 0.0 } ?: 1.0
+
+        Canvas(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(top = 28.dp, bottom = 8.dp)
+                .pointerInput(points) {
+                    detectTapGestures { offset ->
+                        val idx = indexForX(offset.x, size.width.toFloat())
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onSelectIndex(idx)
+                    }
+                }
+                .pointerInput(points) {
+                    var lastIdx = -1
+                    detectHorizontalDragGestures(
+                        onDragStart = { offset ->
+                            val idx = indexForX(offset.x, size.width.toFloat())
+                            lastIdx = idx
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onSelectIndex(idx)
+                        },
+                        onDragEnd = { lastIdx = -1 },
+                        onDragCancel = { lastIdx = -1 },
+                        onHorizontalDrag = { change, _ ->
+                            change.consume()
+                            val idx = indexForX(change.position.x, size.width.toFloat())
+                            if (idx != lastIdx) {
+                                lastIdx = idx
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onSelectIndex(idx)
+                            }
+                        }
+                    )
+                }
+        ) {
+            if (points.size < 2) return@Canvas
+            val padY = 10f
+            val usableH = (size.height - padY * 2f).coerceAtLeast(1f)
+
+            fun pointOffset(idx: Int): Offset {
+                val x = (idx.toFloat() / (points.size - 1).toFloat()) * size.width
+                val norm = ((points[idx].priceIdr - minVal) / span).toFloat().coerceIn(0f, 1f)
+                val y = size.height - padY - norm * usableH
+                return Offset(x, y)
+            }
+
+            // Garis referensi pembukaan periode (halus & putus-putus)
+            val openY = pointOffset(0).y
+            drawLine(
+                color = gridColor,
+                start = Offset(0f, openY),
+                end = Offset(size.width, openY),
+                strokeWidth = 2f,
+                pathEffect = PathEffect.dashPathEffect(floatArrayOf(8f, 8f), 0f)
+            )
+
+            val linePath = Path()
+            val fillPath = Path()
+            points.indices.forEach { idx ->
+                val pt = pointOffset(idx)
+                if (idx == 0) {
+                    linePath.moveTo(pt.x, pt.y)
+                    fillPath.moveTo(pt.x, size.height)
+                    fillPath.lineTo(pt.x, pt.y)
+                } else {
+                    linePath.lineTo(pt.x, pt.y)
+                    fillPath.lineTo(pt.x, pt.y)
+                }
+            }
+            fillPath.lineTo(size.width, size.height)
+            fillPath.close()
+
+            drawPath(
+                path = fillPath,
+                brush = Brush.verticalGradient(
+                    colors = listOf(lineColor.copy(alpha = 0.18f), lineColor.copy(alpha = 0.0f))
+                )
+            )
+            drawPath(
+                path = linePath,
+                color = lineColor,
+                style = Stroke(width = 4.5f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+            )
+
+            val activeIdx = selectedIndex?.coerceIn(0, points.lastIndex)
+            if (activeIdx != null) {
+                val pt = pointOffset(activeIdx)
+                drawLine(
+                    color = crosshairColor,
+                    start = Offset(pt.x, 0f),
+                    end = Offset(pt.x, size.height),
+                    strokeWidth = 2.2f,
+                    pathEffect = PathEffect.dashPathEffect(floatArrayOf(6f, 6f), 0f)
+                )
+                drawCircle(color = lineColor.copy(alpha = 0.22f), radius = 18f, center = pt)
+                drawCircle(color = surfaceColor, radius = 10f, center = pt)
+                drawCircle(color = lineColor, radius = 6.5f, center = pt)
+            } else {
+                val endPt = pointOffset(points.lastIndex)
+                drawCircle(color = lineColor.copy(alpha = 0.20f), radius = 13f, center = endPt)
+                drawCircle(color = surfaceColor, radius = 7.5f, center = endPt)
+                drawCircle(color = lineColor, radius = 5f, center = endPt)
+            }
+        }
+
+        // Floating timestamp pill di atas titik yang digeser
+        val activeIdx = selectedIndex?.coerceIn(0, points.lastIndex)
+        if (activeIdx != null && boxWidthPx > 0f) {
+            val activePt = points[activeIdx]
+            val frac = activeIdx.toFloat() / (points.size - 1).coerceAtLeast(1).toFloat()
+            val pillWidthPx = with(density) { 142.dp.toPx() }
+            val rawX = (frac * boxWidthPx) - (pillWidthPx / 2f)
+            val clampedX = rawX.coerceIn(0f, (boxWidthPx - pillWidthPx).coerceAtLeast(0f))
+            Surface(
+                modifier = Modifier
+                    .offset { IntOffset(clampedX.roundToInt(), 0) }
+                    .align(Alignment.TopStart),
+                shape = RoundedCornerShape(8.dp),
+                color = MaterialTheme.colorScheme.onSurface,
+                shadowElevation = 2.dp
+            ) {
+                Text(
+                    text = formatChartTimestamp(activePt.timestampMs, rangeDays),
+                    color = MaterialTheme.colorScheme.surface,
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        fontSize = 10.5.sp,
+                        fontFeatureSettings = "tnum"
+                    ),
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp)
+                )
+            }
+        }
+    }
+}
+
+internal fun formatChartTimestamp(timestampMs: Long, rangeDays: String): String {
+    if (timestampMs <= 0L) return ""
+    val locale = Locale.forLanguageTag("id-ID")
+    val pattern = when (rangeDays) {
+        "1" -> "dd MMM · HH:mm"
+        "7", "30" -> "dd MMM · HH:mm"
+        else -> "dd MMM yyyy"
+    }
+    return runCatching {
+        SimpleDateFormat(pattern, locale).format(Date(timestampMs))
+    }.getOrDefault("")
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -1353,8 +1636,8 @@ private fun AddCryptoCoinSheet(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f))
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.42f))
                             .padding(horizontal = 12.dp, vertical = 10.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
@@ -1432,9 +1715,9 @@ private fun BuySellCryptoDialog(
                         Box(
                             modifier = Modifier
                                 .weight(1f)
-                                .clip(RoundedCornerShape(999.dp))
+                                .clip(RoundedCornerShape(10.dp))
                                 .background(
-                                    if (active) MaterialTheme.colorScheme.primaryContainer
+                                    if (active) MaterialTheme.colorScheme.onSurface
                                     else MaterialTheme.colorScheme.surfaceVariant
                                 )
                                 .clickable { inputByRupiah = isRp }
@@ -1445,7 +1728,7 @@ private fun BuySellCryptoDialog(
                                 text = label,
                                 style = MaterialTheme.typography.labelSmall,
                                 fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
-                                color = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                                color = if (active) MaterialTheme.colorScheme.surface else MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
                     }
@@ -1519,7 +1802,7 @@ private fun BuySellCryptoDialog(
                                 modifier = Modifier
                                     .clip(RoundedCornerShape(999.dp))
                                     .background(
-                                        if (active) MaterialTheme.colorScheme.primary
+                                        if (active) MaterialTheme.colorScheme.onSurface
                                         else MaterialTheme.colorScheme.surfaceVariant
                                     )
                                     .clickable { selectedAkun = acc }
@@ -1527,7 +1810,7 @@ private fun BuySellCryptoDialog(
                             ) {
                                 Text(
                                     text = acc,
-                                    color = if (active) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    color = if (active) MaterialTheme.colorScheme.surface else MaterialTheme.colorScheme.onSurfaceVariant,
                                     style = MaterialTheme.typography.labelSmall
                                 )
                             }
@@ -1612,34 +1895,15 @@ fun CoinBadgeCircle(symbol: String, accent: Color, sizeDp: Int = 40) {
         modifier = Modifier
             .size(sizeDp.dp)
             .clip(CircleShape)
-            .background(accent.copy(alpha = 0.16f))
-            .border(1.5.dp, accent.copy(alpha = 0.45f), CircleShape),
+            .background(accent.copy(alpha = 0.14f)),
         contentAlignment = Alignment.Center
     ) {
         Text(
             text = symbol.take(4),
             color = accent,
             style = MaterialTheme.typography.labelSmall.copy(fontSize = if (symbol.length > 3) 9.sp else 11.sp),
-            fontWeight = FontWeight.ExtraBold,
+            fontWeight = FontWeight.Bold,
             maxLines = 1
-        )
-    }
-}
-
-@Composable
-private fun ChangePercentPill(pct: Double, suffix: String = "") {
-    val isUp = pct >= 0.0
-    Box(
-        modifier = Modifier
-            .clip(RoundedCornerShape(999.dp))
-            .background(if (isUp) Emerald100 else Rose100)
-            .padding(horizontal = 8.dp, vertical = 2.dp)
-    ) {
-        Text(
-            text = "${formatSignedPct(pct)}$suffix",
-            color = if (isUp) Emerald700 else Rose700,
-            style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
-            fontWeight = FontWeight.Bold
         )
     }
 }
@@ -1656,7 +1920,7 @@ private fun StatCell(
         Spacer(Modifier.height(2.dp))
         Text(
             text = value,
-            style = MaterialTheme.typography.labelLarge,
+            style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"),
             fontWeight = FontWeight.Bold,
             color = valueColor,
             maxLines = 1,
@@ -1678,7 +1942,7 @@ private fun SparklineMiniChart(
                 color = strokeColor.copy(alpha = 0.45f),
                 start = Offset(0f, size.height / 2f),
                 end = Offset(size.width, size.height / 2f),
-                strokeWidth = 3f,
+                strokeWidth = 2.5f,
                 cap = StrokeCap.Round
             )
             return@Canvas
@@ -1696,70 +1960,8 @@ private fun SparklineMiniChart(
         drawPath(
             path = path,
             color = strokeColor,
-            style = Stroke(width = 4f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+            style = Stroke(width = 3.2f, cap = StrokeCap.Round, join = StrokeJoin.Round)
         )
-    }
-}
-
-@Composable
-private fun InteractiveAreaPriceChart(
-    points: List<Double>,
-    modifier: Modifier = Modifier
-) {
-    val gridColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
-    Canvas(modifier = modifier) {
-        if (points.size < 2) return@Canvas
-        val dash = PathEffect.dashPathEffect(floatArrayOf(10f, 10f), 0f)
-        for (i in 0..3) {
-            val y = size.height * (i / 3f)
-            drawLine(
-                color = gridColor,
-                start = Offset(0f, y),
-                end = Offset(size.width, y),
-                strokeWidth = 2f,
-                pathEffect = dash
-            )
-        }
-
-        val minVal = points.minOrNull() ?: 0.0
-        val maxVal = points.maxOrNull() ?: 0.0
-        val span = (maxVal - minVal).takeIf { it > 0.0 } ?: 1.0
-        val linePath = Path()
-        val fillPath = Path()
-        var lastX = 0f
-        var lastY = size.height / 2f
-
-        points.forEachIndexed { idx, v ->
-            val x = (idx.toFloat() / (points.size - 1).toFloat()) * size.width
-            val norm = ((v - minVal) / span).toFloat().coerceIn(0f, 1f)
-            val y = size.height - norm * (size.height - 16f) - 8f
-            if (idx == 0) {
-                linePath.moveTo(x, y)
-                fillPath.moveTo(x, size.height)
-                fillPath.lineTo(x, y)
-            } else {
-                linePath.lineTo(x, y)
-                fillPath.lineTo(x, y)
-            }
-            lastX = x
-            lastY = y
-        }
-        fillPath.lineTo(size.width, size.height)
-        fillPath.close()
-
-        drawPath(
-            path = fillPath,
-            brush = Brush.verticalGradient(
-                colors = listOf(Berry500.copy(alpha = 0.28f), Orchid500.copy(alpha = 0.03f))
-            )
-        )
-        drawPath(
-            path = linePath,
-            brush = Brush.horizontalGradient(colors = listOf(Berry500, Orchid500)),
-            style = Stroke(width = 6f, cap = StrokeCap.Round, join = StrokeJoin.Round)
-        )
-        drawCircle(color = Color.White, radius = 11f, center = Offset(lastX, lastY))
-        drawCircle(color = Berry600, radius = 7f, center = Offset(lastX, lastY))
     }
 }
 
@@ -1786,7 +1988,7 @@ private fun formatSignedUsd(value: Double): String {
 
 fun formatSignedPct(pct: Double): String {
     val prefix = if (pct >= 0.0) "+" else ""
-    return String.format(Locale("in", "ID"), "%s%.2f%%", prefix, pct)
+    return String.format(Locale.forLanguageTag("id-ID"), "%s%.2f%%", prefix, pct)
 }
 
 fun formatCoinQty(qty: Double): String {
@@ -1799,10 +2001,11 @@ fun formatCoinQty(qty: Double): String {
 
 private fun shortRupiahCompact(value: Double): String {
     val absVal = abs(value)
+    val loc = Locale.forLanguageTag("id-ID")
     return when {
-        absVal >= 1_000_000_000 -> String.format(Locale("in", "ID"), "Rp %.2fM", value / 1_000_000_000.0)
-        absVal >= 1_000_000 -> String.format(Locale("in", "ID"), "Rp %.1fjt", value / 1_000_000.0)
-        absVal >= 1_000 -> String.format(Locale("in", "ID"), "Rp %.0frb", value / 1_000.0)
+        absVal >= 1_000_000_000 -> String.format(loc, "Rp %.2fM", value / 1_000_000_000.0)
+        absVal >= 1_000_000 -> String.format(loc, "Rp %.1fjt", value / 1_000_000.0)
+        absVal >= 1_000 -> String.format(loc, "Rp %.0frb", value / 1_000.0)
         else -> formatRupiah(value)
     }
 }

@@ -110,6 +110,7 @@ import com.catalyst.ai.ui.CryptoViewModel
 import com.catalyst.ai.ui.DebtViewModel
 import com.catalyst.ai.ui.GoalViewModel
 import com.catalyst.ai.ui.RecurringViewModel
+import com.catalyst.ai.ui.CategoryIcon
 import com.catalyst.ai.ui.styleForCategory
 import com.catalyst.ai.ui.theme.Amber500
 import com.catalyst.ai.ui.theme.Berry600
@@ -1946,7 +1947,7 @@ private fun WebBudgetItemCard(view: BudgetView, onClick: () -> Unit) {
                         .background(cs.background),
                     contentAlignment = Alignment.Center
                 ) {
-                    Icon(cs.icon, null, tint = cs.tint, modifier = Modifier.size(18.dp))
+                    CategoryIcon(cs, tint = cs.tint, modifier = Modifier.size(18.dp))
                 }
                 Spacer(Modifier.width(10.dp))
                 Text(
@@ -2216,7 +2217,7 @@ private fun WebRecurringItemCard(
                     .background(cs.background),
                 contentAlignment = Alignment.Center
             ) {
-                Icon(cs.icon, null, tint = cs.tint)
+                CategoryIcon(cs, tint = cs.tint, modifier = Modifier.size(22.dp))
             }
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {

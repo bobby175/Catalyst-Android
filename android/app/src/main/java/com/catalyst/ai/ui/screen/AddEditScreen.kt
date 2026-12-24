@@ -33,6 +33,7 @@ import androidx.compose.material.icons.automirrored.filled.Notes
 import androidx.compose.material.icons.automirrored.filled.TrendingDown
 import androidx.compose.material.icons.automirrored.filled.TrendingUp
 import androidx.compose.material.icons.filled.AccountBalanceWallet
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Refresh
@@ -76,7 +77,9 @@ import androidx.compose.ui.unit.sp
 import com.catalyst.ai.data.TransactionType
 import com.catalyst.ai.ui.AccountLogoBadge
 import com.catalyst.ai.ui.AddEditViewModel
+import com.catalyst.ai.ui.CategoryIcon
 import com.catalyst.ai.ui.CategoryList
+import com.catalyst.ai.ui.rememberCategoryOptions
 import com.catalyst.ai.ui.convertedUsd
 import com.catalyst.ai.ui.jumlahIdr
 import com.catalyst.ai.ui.rememberActiveAccountOptions
@@ -876,11 +879,21 @@ private fun sanitizeUsdInput(value: String): String {
 
 @Composable
 private fun CategoryRow(selected: String, onSelect: (String) -> Unit) {
+    val categoryOptions = rememberCategoryOptions()
+    val displayList = remember(categoryOptions, selected) {
+        if (selected.isNotBlank() && categoryOptions.none { it.equals(selected, ignoreCase = true) }) {
+            listOf(selected) + categoryOptions
+        } else {
+            categoryOptions
+        }
+    }
+    var showAddCategory by remember { mutableStateOf(false) }
+
     LazyRow(
         horizontalArrangement = Arrangement.spacedBy(10.dp),
         contentPadding = PaddingValues(horizontal = 2.dp)
     ) {
-        items(CategoryList) { name ->
+        items(displayList, key = { it.lowercase() }) { name ->
             val style = styleForCategory(name)
             val active = name.equals(selected, ignoreCase = true)
             Column(
@@ -904,8 +917,8 @@ private fun CategoryRow(selected: String, onSelect: (String) -> Unit) {
                         ),
                     contentAlignment = Alignment.Center
                 ) {
-                    Icon(
-                        style.icon, null,
+                    CategoryIcon(
+                        style = style,
                         tint = if (active) Color.White else style.tint,
                         modifier = Modifier.size(22.dp)
                     )
@@ -920,6 +933,53 @@ private fun CategoryRow(selected: String, onSelect: (String) -> Unit) {
                 )
             }
         }
+        item(key = "__add_custom_category__") {
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(16.dp))
+                    .clickable { showAddCategory = true }
+                    .padding(horizontal = 3.dp, vertical = 3.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(52.dp)
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f))
+                        .border(
+                            width = 1.2.dp,
+                            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.45f),
+                            shape = RoundedCornerShape(16.dp)
+                        ),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        Icons.Default.Add,
+                        contentDescription = "Tambah kategori custom",
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(22.dp)
+                    )
+                }
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    "Tambah",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.primary,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1
+                )
+            }
+        }
+    }
+
+    if (showAddCategory) {
+        AddCustomCategorySheet(
+            onDismiss = { showAddCategory = false },
+            onCategorySelected = { created ->
+                onSelect(created)
+                showAddCategory = false
+            }
+        )
     }
 }
 

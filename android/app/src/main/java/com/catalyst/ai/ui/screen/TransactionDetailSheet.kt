@@ -45,6 +45,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.catalyst.ai.data.TransactionEntity
 import com.catalyst.ai.ui.styleForAccount
+import com.catalyst.ai.ui.CategoryIcon
 import com.catalyst.ai.ui.styleForCategory
 import com.catalyst.ai.ui.theme.Emerald100
 import com.catalyst.ai.ui.theme.Emerald700
@@ -114,7 +115,7 @@ internal fun TransactionDetailSheet(
                         .background(catStyle.background),
                     contentAlignment = Alignment.Center
                 ) {
-                    Icon(catStyle.icon, null, tint = catStyle.tint, modifier = Modifier.size(26.dp))
+                    CategoryIcon(catStyle, tint = catStyle.tint, modifier = Modifier.size(26.dp))
                 }
                 Spacer(Modifier.height(10.dp))
                 Box(
