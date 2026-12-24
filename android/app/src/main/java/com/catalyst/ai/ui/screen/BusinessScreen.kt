@@ -35,6 +35,7 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.filled.ReceiptLong
@@ -136,7 +137,8 @@ fun BusinessScreen(
     settingsVm: SettingsViewModel,
     openAddTrigger: Int = 0,
     onOpenCode: () -> Unit = {},
-    onOpenSettings: () -> Unit
+    onOpenSettings: () -> Unit,
+    onBack: (() -> Unit)? = null
 ) {
     val ui by vm.uiState.collectAsState()
     val settingsState by settingsVm.state.collectAsState()
@@ -189,7 +191,8 @@ fun BusinessScreen(
                     onPrevMonth = vm::prevMonth,
                     onNextMonth = vm::nextMonth,
                     onSelectTab = vm::setTab,
-                    onOpenSettings = onOpenSettings
+                    onOpenSettings = onOpenSettings,
+                    onBack = onBack
                 )
             }
 
@@ -405,7 +408,8 @@ private fun BusinessHero(
     onPrevMonth: () -> Unit,
     onNextMonth: () -> Unit,
     onSelectTab: (BusinessTab) -> Unit,
-    onOpenSettings: () -> Unit
+    onOpenSettings: () -> Unit,
+    onBack: (() -> Unit)? = null
 ) {
     val statusBars = WindowInsets.statusBars.asPaddingValues()
     val hide = ui.settings.hideBalance
@@ -425,6 +429,17 @@ private fun BusinessHero(
         Column(Modifier.fillMaxWidth()) {
             // Baris judul + status koneksi klikable tepat di bawah tulisan Mode Bisnis
             Row(verticalAlignment = Alignment.CenterVertically) {
+                if (onBack != null) {
+                    IconButton(onClick = onBack, modifier = Modifier.size(32.dp)) {
+                        Icon(
+                            Icons.AutoMirrored.Filled.ArrowBack,
+                            contentDescription = "Kembali",
+                            tint = Color.White,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                    Spacer(Modifier.width(4.dp))
+                }
                 Icon(
                     Icons.Default.Storefront,
                     contentDescription = null,

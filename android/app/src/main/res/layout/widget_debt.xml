@@ -13,9 +13,16 @@
         android:gravity="center_vertical"
         android:orientation="horizontal">
 
+        <ImageView
+            android:layout_width="22dp"
+            android:layout_height="22dp"
+            android:contentDescription="Hutang dan Piutang"
+            android:src="@drawable/ic_widget_debt" />
+
         <TextView
             android:layout_width="0dp"
             android:layout_height="wrap_content"
+            android:layout_marginStart="7dp"
             android:layout_weight="1"
             android:text="Hutang &amp; Piutang"
             android:textColor="@color/widget_text_primary"

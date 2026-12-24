@@ -1055,7 +1055,8 @@ class DefaultAppContainer(context: Context) : AppContainer {
         db.invalidationTracker.addObserver(
             object : androidx.room.InvalidationTracker.Observer(
                 "transactions", "budgets", "goals", "debts", "debt_payments", "recurring_rules",
-                "bank_pockets", "bank_deposits"
+                "bank_pockets", "bank_deposits", "crypto_assets", "reception_envelopes",
+                "reception_gifts", "business_transactions", "notification_logs"
             ) {
                 override fun onInvalidated(tables: Set<String>) {
                     com.catalyst.ai.widget.WidgetUpdater.scheduleRefresh(appContext)

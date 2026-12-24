@@ -87,7 +87,8 @@
         <receiver
             android:name=".widget.DashboardWidgetProvider"
             android:exported="true"
-            android:label="Catalyst · Ringkasan &amp; Aksi Cepat">
+            android:icon="@drawable/ic_widget_dashboard"
+            android:label="Catalyst · Total Aset &amp; Aksi Cepat">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
             </intent-filter>
@@ -97,20 +98,9 @@
         </receiver>
 
         <receiver
-            android:name=".widget.WalletWidgetProvider"
-            android:exported="true"
-            android:label="Catalyst · Dompet &amp; Akun">
-            <intent-filter>
-                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
-            </intent-filter>
-            <meta-data
-                android:name="android.appwidget.provider"
-                android:resource="@xml/widget_info_wallet" />
-        </receiver>
-
-        <receiver
             android:name=".widget.QuickActionsWidgetProvider"
             android:exported="true"
+            android:icon="@drawable/ic_widget_quick"
             android:label="Catalyst · Catat Cepat AI">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
@@ -121,8 +111,74 @@
         </receiver>
 
         <receiver
+            android:name=".widget.WalletWidgetProvider"
+            android:exported="true"
+            android:icon="@drawable/ic_widget_wallet"
+            android:label="Catalyst · Dompet &amp; Akun">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_info_wallet" />
+        </receiver>
+
+        <receiver
+            android:name=".widget.StreakWidgetProvider"
+            android:exported="true"
+            android:icon="@drawable/ic_widget_streak"
+            android:label="Catalyst · Api Streak &amp; Hari Hemat">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_info_streak" />
+        </receiver>
+
+        <receiver
+            android:name=".widget.StatsWidgetProvider"
+            android:exported="true"
+            android:icon="@drawable/ic_widget_stats"
+            android:label="Catalyst · Statistik Bulanan">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_info_stats" />
+        </receiver>
+
+        <receiver
+            android:name=".widget.BankVaultWidgetProvider"
+            android:exported="true"
+            android:icon="@drawable/ic_widget_vault"
+            android:label="Catalyst · Kantong Bank &amp; Deposito">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_info_vault" />
+        </receiver>
+
+        <receiver
+            android:name=".widget.CryptoWidgetProvider"
+            android:exported="true"
+            android:icon="@drawable/ic_widget_crypto"
+            android:label="Catalyst · Portofolio Crypto">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_info_crypto" />
+        </receiver>
+
+        <receiver
             android:name=".widget.MoneyTrackerWidgetProvider"
             android:exported="true"
+            android:icon="@drawable/ic_widget_budget_goal"
             android:label="Catalyst · Budget &amp; Goal">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
@@ -135,6 +191,7 @@
         <receiver
             android:name=".widget.DebtWidgetProvider"
             android:exported="true"
+            android:icon="@drawable/ic_widget_debt"
             android:label="Catalyst · Hutang &amp; Piutang">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
@@ -142,6 +199,58 @@
             <meta-data
                 android:name="android.appwidget.provider"
                 android:resource="@xml/widget_info_debt" />
+        </receiver>
+
+        <receiver
+            android:name=".widget.RecurringWidgetProvider"
+            android:exported="true"
+            android:icon="@drawable/ic_widget_recurring"
+            android:label="Catalyst · Transaksi Berulang">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_info_recurring" />
+        </receiver>
+
+        <receiver
+            android:name=".widget.BusinessWidgetProvider"
+            android:exported="true"
+            android:icon="@drawable/ic_widget_business"
+            android:label="Catalyst · Mode Bisnis &amp; Laba Rugi">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_info_business" />
+        </receiver>
+
+        <receiver
+            android:name=".widget.ReceptionWidgetProvider"
+            android:exported="true"
+            android:icon="@drawable/ic_widget_reception"
+            android:label="Catalyst · Amplop &amp; Kado Resepsi">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_info_reception" />
+        </receiver>
+
+        <receiver
+            android:name=".widget.AutoCaptureWidgetProvider"
+            android:exported="true"
+            android:icon="@drawable/ic_widget_autocapture"
+            android:label="Catalyst · Catat Otomatis &amp; Riwayat">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_info_autocapture" />
         </receiver>
 
     </application>

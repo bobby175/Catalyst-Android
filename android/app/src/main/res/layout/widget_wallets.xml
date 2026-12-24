@@ -13,21 +13,30 @@
         android:gravity="center_vertical"
         android:orientation="horizontal">
 
+        <ImageView
+            android:layout_width="22dp"
+            android:layout_height="22dp"
+            android:contentDescription="Dompet"
+            android:src="@drawable/ic_widget_wallet" />
+
         <TextView
             android:layout_width="0dp"
             android:layout_height="wrap_content"
+            android:layout_marginStart="7dp"
             android:layout_weight="1"
+            android:ellipsize="end"
+            android:maxLines="1"
             android:text="Dompet &amp; Akun"
             android:textColor="@color/widget_text_primary"
-            android:textSize="13sp"
+            android:textSize="12.5sp"
             android:textStyle="bold" />
 
         <ImageView
             android:id="@+id/btn_wallet_eye"
-            android:layout_width="24dp"
-            android:layout_height="24dp"
+            android:layout_width="22dp"
+            android:layout_height="22dp"
             android:contentDescription="Sembunyikan saldo"
-            android:padding="3dp"
+            android:padding="2dp"
             android:src="@drawable/ic_w_eye"
             android:tint="@color/widget_text_secondary" />
 
@@ -37,24 +46,24 @@
             android:layout_height="wrap_content"
             android:layout_marginStart="4dp"
             android:background="@drawable/widget_pill_action"
-            android:paddingHorizontal="9dp"
-            android:paddingVertical="4dp"
+            android:paddingHorizontal="8dp"
+            android:paddingVertical="3dp"
             android:text="Rp 0"
             android:textColor="@color/widget_berry"
-            android:textSize="13sp"
+            android:textSize="11.5sp"
             android:textStyle="bold" />
 
         <TextView
             android:id="@+id/btn_wallet_transfer"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:layout_marginStart="6dp"
+            android:layout_marginStart="5dp"
             android:background="@drawable/widget_pill_emerald"
             android:paddingHorizontal="8dp"
             android:paddingVertical="3dp"
             android:text="Pindah"
             android:textColor="@color/widget_emerald_fg"
-            android:textSize="11sp"
+            android:textSize="10.5sp"
             android:textStyle="bold" />
     </LinearLayout>
 
@@ -66,17 +75,25 @@
         android:background="@drawable/widget_bg_card"
         android:gravity="center_vertical"
         android:orientation="horizontal"
-        android:paddingHorizontal="10dp"
+        android:paddingHorizontal="9dp"
         android:paddingVertical="6dp">
+
+        <ImageView
+            android:id="@+id/iv_w1_logo"
+            android:layout_width="20dp"
+            android:layout_height="20dp"
+            android:contentDescription="Logo dompet"
+            android:src="@drawable/ic_widget_wallet" />
 
         <TextView
             android:id="@+id/tv_w1_name"
             android:layout_width="0dp"
             android:layout_height="wrap_content"
+            android:layout_marginStart="7dp"
             android:layout_weight="1"
             android:ellipsize="end"
             android:maxLines="1"
-            android:text="BCA"
+            android:text="Krom Bank"
             android:textColor="@color/widget_text_primary"
             android:textSize="12sp"
             android:textStyle="bold" />
@@ -85,10 +102,10 @@
             android:id="@+id/tv_w1_tag"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:layout_marginEnd="8dp"
+            android:layout_marginEnd="7dp"
             android:text="Bank"
             android:textColor="@color/widget_text_secondary"
-            android:textSize="10sp" />
+            android:textSize="9.5sp" />
 
         <TextView
             android:id="@+id/tv_w1_bal"
@@ -108,13 +125,21 @@
         android:background="@drawable/widget_bg_card"
         android:gravity="center_vertical"
         android:orientation="horizontal"
-        android:paddingHorizontal="10dp"
+        android:paddingHorizontal="9dp"
         android:paddingVertical="6dp">
+
+        <ImageView
+            android:id="@+id/iv_w2_logo"
+            android:layout_width="20dp"
+            android:layout_height="20dp"
+            android:contentDescription="Logo dompet"
+            android:src="@drawable/ic_widget_wallet" />
 
         <TextView
             android:id="@+id/tv_w2_name"
             android:layout_width="0dp"
             android:layout_height="wrap_content"
+            android:layout_marginStart="7dp"
             android:layout_weight="1"
             android:ellipsize="end"
             android:maxLines="1"
@@ -127,10 +152,10 @@
             android:id="@+id/tv_w2_tag"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:layout_marginEnd="8dp"
+            android:layout_marginEnd="7dp"
             android:text="E-Wallet"
             android:textColor="@color/widget_text_secondary"
-            android:textSize="10sp" />
+            android:textSize="9.5sp" />
 
         <TextView
             android:id="@+id/tv_w2_bal"
@@ -150,13 +175,21 @@
         android:background="@drawable/widget_bg_card"
         android:gravity="center_vertical"
         android:orientation="horizontal"
-        android:paddingHorizontal="10dp"
+        android:paddingHorizontal="9dp"
         android:paddingVertical="6dp">
+
+        <ImageView
+            android:id="@+id/iv_w3_logo"
+            android:layout_width="20dp"
+            android:layout_height="20dp"
+            android:contentDescription="Logo dompet"
+            android:src="@drawable/ic_widget_wallet" />
 
         <TextView
             android:id="@+id/tv_w3_name"
             android:layout_width="0dp"
             android:layout_height="wrap_content"
+            android:layout_marginStart="7dp"
             android:layout_weight="1"
             android:ellipsize="end"
             android:maxLines="1"
@@ -169,10 +202,10 @@
             android:id="@+id/tv_w3_tag"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:layout_marginEnd="8dp"
+            android:layout_marginEnd="7dp"
             android:text="Tunai"
             android:textColor="@color/widget_text_secondary"
-            android:textSize="10sp" />
+            android:textSize="9.5sp" />
 
         <TextView
             android:id="@+id/tv_w3_bal"
@@ -191,7 +224,7 @@
         android:layout_marginTop="5dp"
         android:gravity="center"
         android:maxLines="1"
-        android:text="Tap untuk buka semua dompet"
+        android:text="Tap dompet untuk lihat riwayatnya"
         android:textColor="@color/widget_text_secondary"
         android:textSize="10sp" />
 </LinearLayout>

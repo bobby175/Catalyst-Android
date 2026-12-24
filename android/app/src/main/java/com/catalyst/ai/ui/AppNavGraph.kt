@@ -123,6 +123,8 @@ object Routes {
     fun cryptoDetail(coinId: String) = "crypto-detail/${android.net.Uri.encode(coinId)}"
     const val BankVault = "bank-vault?bank={bank}"
     fun bankVault(bank: String = "") = "bank-vault?bank=${android.net.Uri.encode(bank)}"
+    const val Business = "business?openAdd={openAdd}"
+    fun business(openAdd: Boolean = false) = "business?openAdd=$openAdd"
 }
 
 private data class TabItem(
@@ -144,6 +146,7 @@ fun AppNavGraph(initialRoute: String = Routes.Main) {
     val app = LocalContext.current.applicationContext as CatalystApp
     val pendingShared by com.catalyst.ai.data.SharedContentHolder.pending.collectAsState()
     val pendingWidgetTarget by com.catalyst.ai.data.WidgetNavigationHolder.pending.collectAsState()
+    var widgetTabEvent by remember { mutableStateOf<Pair<Int, Long>?>(null) }
 
     // Jika menerima bukti transfer yang dibagikan dari M-Banking, langsung buka mode Scan
     LaunchedEffect(pendingShared) {
@@ -158,19 +161,36 @@ fun AppNavGraph(initialRoute: String = Routes.Main) {
     LaunchedEffect(pendingWidgetTarget) {
         val target = com.catalyst.ai.data.WidgetNavigationHolder.take() ?: return@LaunchedEffect
         nav.popBackStack(Routes.Main, inclusive = false)
+        val now = System.currentTimeMillis()
         when {
-            target == "home" -> Unit
+            target == "home" -> widgetTabEvent = 0 to now
+            target == "stats" -> widgetTabEvent = 1 to now
+            target == "money" -> widgetTabEvent = 2 to now
+            target == "settings" -> widgetTabEvent = 3 to now
+            target == "history" -> nav.navigate(Routes.history()) { launchSingleTop = true }
+            target.startsWith("history:") -> nav.navigate(Routes.history(akun = target.removePrefix("history:")))
             target == "voice" -> nav.navigate(Routes.Voice) { launchSingleTop = true }
             target == "scan" -> nav.navigate(Routes.Scan) { launchSingleTop = true }
             target == "add" -> nav.navigate(Routes.add())
+            target.startsWith("add:") -> nav.navigate(Routes.add(akun = target.removePrefix("add:")))
             target == "transfer" -> nav.navigate(Routes.transfer())
             target.startsWith("transfer:") -> nav.navigate(Routes.transfer(fromAkun = target.removePrefix("transfer:")))
             target == "budget" -> nav.navigate(Routes.budget())
+            target == "budget_add" -> nav.navigate(Routes.budget(openAdd = true))
             target == "goal" -> nav.navigate(Routes.goal())
+            target == "goal_add" -> nav.navigate(Routes.goal(openAdd = true))
+            target == "recurring" -> nav.navigate(Routes.recurring())
+            target == "recurring_add" -> nav.navigate(Routes.recurring(openAdd = true))
             target == "debt:HUTANG" -> nav.navigate(Routes.debt(type = "HUTANG"))
             target == "debt:PIUTANG" -> nav.navigate(Routes.debt(type = "PIUTANG"))
             target == "debt_add" -> nav.navigate(Routes.debt(type = "HUTANG", openAdd = true))
+            target == "vault" -> nav.navigate(Routes.bankVault())
+            target.startsWith("vault:") -> nav.navigate(Routes.bankVault(bank = target.removePrefix("vault:")))
             target == "crypto" -> nav.navigate(Routes.Crypto) { launchSingleTop = true }
+            target.startsWith("crypto:") -> nav.navigate(Routes.cryptoDetail(target.removePrefix("crypto:")))
+            target == "envelopes" -> nav.navigate(Routes.Envelopes) { launchSingleTop = true }
+            target == "business" -> nav.navigate(Routes.business(openAdd = false)) { launchSingleTop = true }
+            target == "business_add" -> nav.navigate(Routes.business(openAdd = true))
             target == "auto-capture" -> nav.navigate(Routes.AutoCapture) { launchSingleTop = true }
         }
     }
@@ -186,6 +206,7 @@ fun AppNavGraph(initialRoute: String = Routes.Main) {
             MainTabsScreen(
                 app = app,
                 startTab = startTab,
+                widgetTabEvent = widgetTabEvent,
                 onAdd = { nav.navigate(Routes.add()) },
                 onScan = { nav.navigate(Routes.Scan) },
                 onVoice = { nav.navigate(Routes.Voice) },
@@ -410,6 +431,25 @@ fun AppNavGraph(initialRoute: String = Routes.Main) {
                 onBack = { nav.popBackStack() }
             )
         }
+        composable(
+            Routes.Business,
+            arguments = listOf(navArgument("openAdd") { defaultValue = "false" })
+        ) { entry ->
+            val openAdd = entry.arguments?.getString("openAdd") == "true"
+            val bizVm: BusinessViewModel = viewModel(factory = BusinessViewModel.factory(app.container))
+            val settingsVm: SettingsViewModel = viewModel(factory = SettingsViewModel.factory(app.container))
+            com.catalyst.ai.ui.screen.BusinessScreen(
+                vm = bizVm,
+                settingsVm = settingsVm,
+                openAddTrigger = if (openAdd) 1 else 0,
+                onOpenCode = { nav.navigate(Routes.AppsScriptCode) },
+                onOpenSettings = {
+                    nav.popBackStack(Routes.Main, inclusive = false)
+                    widgetTabEvent = 3 to System.currentTimeMillis()
+                },
+                onBack = { nav.popBackStack() }
+            )
+        }
     }
 }
 
@@ -418,6 +458,7 @@ fun AppNavGraph(initialRoute: String = Routes.Main) {
 private fun MainTabsScreen(
     app: CatalystApp,
     startTab: Int,
+    widgetTabEvent: Pair<Int, Long>? = null,
     onAdd: () -> Unit,
     onScan: () -> Unit,
     onVoice: () -> Unit,
@@ -520,6 +561,13 @@ private fun MainTabsScreen(
         initialPage = if (stayOnSettingsAfterModeToggle) 3 else startTab,
         pageCount = { MainTabs.size }
     )
+    LaunchedEffect(widgetTabEvent) {
+        val targetTab = widgetTabEvent?.first ?: return@LaunchedEffect
+        val safeTab = targetTab.coerceIn(0, MainTabs.lastIndex)
+        if (pagerState.currentPage != safeTab) {
+            pagerState.scrollToPage(safeTab)
+        }
+    }
     LaunchedEffect(isBusinessMode) {
         if (stayOnSettingsAfterModeToggle) {
             stayOnSettingsAfterModeToggle = false

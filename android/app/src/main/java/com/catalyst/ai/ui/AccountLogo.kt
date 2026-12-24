@@ -3,6 +3,11 @@ package com.catalyst.ai.ui
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.BitmapShader
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.RectF
+import android.graphics.Shader
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
@@ -49,6 +54,40 @@ private data class CachedLogo(
     val bgEnd: Color? = null
 )
 private val officialLogoCache = ConcurrentHashMap<String, CachedLogo>()
+private val widgetLogoBitmapCache = ConcurrentHashMap<String, Bitmap>()
+
+/**
+ * Mengambil Bitmap logo resmi bank/e-wallet yang sudah dipotong sudut melengkung (rounded)
+ * khusus untuk ditampilkan pada Android RemoteViews (Widget Layar Utama).
+ */
+fun loadOfficialAccountLogoBitmap(context: Context, accountName: String, sizePx: Int = 64): Bitmap? {
+    val key = styleForAccount(accountName).logoKey.lowercase()
+    if (key.isBlank() || key == "custom" ||
+        key in setOf("tunai", "kartu_kredit", "paylater", "tabungan", "lainnya")
+    ) {
+        return null
+    }
+    val cacheKey = "${key}_$sizePx"
+    widgetLogoBitmapCache[cacheKey]?.let { if (!it.isRecycled) return it }
+    val bmp = runCatching {
+        context.assets.open("account_logos/$key.png").use { stream ->
+            val raw = BitmapFactory.decodeStream(stream) ?: return@use null
+            val scaled = Bitmap.createScaledBitmap(raw, sizePx, sizePx, true)
+            if (scaled !== raw) raw.recycle()
+            val out = Bitmap.createBitmap(sizePx, sizePx, Bitmap.Config.ARGB_8888)
+            val canvas = Canvas(out)
+            val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                shader = BitmapShader(scaled, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP)
+            }
+            val r = sizePx * 0.24f
+            canvas.drawRoundRect(RectF(0f, 0f, sizePx.toFloat(), sizePx.toFloat()), r, r, paint)
+            scaled.recycle()
+            out
+        }
+    }.getOrNull() ?: return null
+    widgetLogoBitmapCache[cacheKey] = bmp
+    return bmp
+}
 
 private fun sampleCornerColors(bmp: Bitmap): Pair<Color?, Color?> {
     val w = bmp.width

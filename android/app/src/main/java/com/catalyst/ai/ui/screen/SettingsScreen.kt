@@ -80,6 +80,7 @@ import androidx.compose.material.icons.filled.Storefront
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
+import androidx.compose.material.icons.filled.Widgets
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -184,6 +185,7 @@ fun SettingsScreen(
     var showSetPinDialog by remember { mutableStateOf(false) }
     var showChangePinDialog by remember { mutableStateOf(false) }
     var showDisablePinDialog by remember { mutableStateOf(false) }
+    var showWidgetGallery by remember { mutableStateOf(false) }
 
     // State lipat/buka baris opsional agar Pengaturan tetap ringkas
     var expandNotif by remember { mutableStateOf(false) }
@@ -607,6 +609,14 @@ fun SettingsScreen(
                 }
 
                 SettingsCard {
+                    NavRow(
+                        title = "Widget Layar Utama",
+                        subtitle = "${com.catalyst.ai.widget.WidgetCatalog.all.size} widget semua fitur · Pasang ke Home Screen",
+                        icon = Icons.Default.Widgets,
+                        onClick = { showWidgetGallery = true }
+                    )
+                    HorizontalDivider()
+                    Spacer(Modifier.height(6.dp))
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -809,6 +819,13 @@ fun SettingsScreen(
             }
         }
         }
+    }
+
+    if (showWidgetGallery) {
+        WidgetGallerySheet(
+            onDismiss = { showWidgetGallery = false },
+            onFeedback = { msg, isErr -> floatingToast = (msg to isErr) }
+        )
     }
 
     if (showResetDataDialog) {

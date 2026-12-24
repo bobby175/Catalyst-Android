@@ -2,9 +2,17 @@
 <resources>
     <string name="app_name">Catalyst</string>
     <string name="share_target_label">Scan ke Catalyst</string>
-    <string name="widget_desc_dashboard">Ringkasan saldo, pemasukan/pengeluaran, dan shortcut catat cepat.</string>
-    <string name="widget_desc_wallet">Daftar saldo akun penyimpanan dana (BCA, Mandiri, DANA, GoPay, Tunai, dll).</string>
+    <string name="widget_desc_dashboard">Total Aset, pertumbuhan bulan ini, Api Streak, dan 4 aksi catat cepat.</string>
     <string name="widget_desc_quick">Tombol cepat Suara AI, Scan Struk, Manual, dan Pindah Saldo.</string>
-    <string name="widget_desc_money">Pantau progress Budget Bulanan dan Goal Tabungan langsung dari layar utama.</string>
-    <string name="widget_desc_debt">Ringkasan Hutang Saya dan Hutang Orang ke Kita yang belum lunas.</string>
+    <string name="widget_desc_wallet">Daftar saldo dompet &amp; akun bank lengkap dengan logo resmi.</string>
+    <string name="widget_desc_money">Pantau progress Budget Bulanan dan Goal Tabungan secara langsung.</string>
+    <string name="widget_desc_debt">Ringkasan Hutang Saya dan Hutang Orang ke Kita beserta jatuh tempo.</string>
+    <string name="widget_desc_streak">Api Streak harian, 7 hari minggu ini, perisai, dan check-in Hari Hemat 1-klik.</string>
+    <string name="widget_desc_vault">Saldo Kantong Bank Digital, estimasi bunga tanggal 28, dan Deposito aktif.</string>
+    <string name="widget_desc_crypto">Portofolio &amp; watchlist harga Crypto IDR beserta perubahan 24 jam.</string>
+    <string name="widget_desc_stats">Arus kas bersih, rasio tabungan, dan 3 kategori pengeluaran terbesar bulan ini.</string>
+    <string name="widget_desc_recurring">Jadwal transaksi berulang terdekat untuk gaji, cicilan, dan tagihan rutin.</string>
+    <string name="widget_desc_reception">Ringkasan Amplop Resepsi masuk, kado kondangan diberikan, dan status balasan.</string>
+    <string name="widget_desc_business">Mode Bisnis: Laba Bersih, Omzet, Biaya/HPP, dan Saldo Kas Usaha bulan ini.</string>
+    <string name="widget_desc_autocapture">Pantau Catat Otomatis MacroDroid dan 3 riwayat transaksi terbaru.</string>
 </resources>

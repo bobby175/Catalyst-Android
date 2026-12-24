@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <color name="widget_bg">#FF221829</color>
-    <color name="widget_card_bg">#FF271C30</color>
+    <color name="widget_card_bg">#FF2B1F35</color>
     <color name="widget_pill_bg">#FF392B44</color>
     <color name="widget_border">#FF4A3752</color>
     <color name="widget_text_primary">#FFF5E6F0</color>
@@ -10,6 +10,15 @@
     <color name="widget_rose_fg">#FFFDA4AF</color>
     <color name="widget_emerald_bg">#FF134E3A</color>
     <color name="widget_emerald_fg">#FF6EE7B7</color>
+    <color name="widget_amber_bg">#FF452A0E</color>
+    <color name="widget_amber_fg">#FFFCD34D</color>
+    <color name="widget_indigo_bg">#FF26235C</color>
+    <color name="widget_indigo_fg">#FFA5B4FC</color>
+    <color name="widget_cyan_bg">#FF113E4E</color>
+    <color name="widget_cyan_fg">#FF67E8F9</color>
+    <color name="widget_orange_bg">#FF4A2511</color>
+    <color name="widget_orange_fg">#FFFDBA74</color>
+    <color name="widget_muted_bg">#FF352840</color>
     <color name="widget_berry">#FFFF8CC6</color>
     <color name="widget_orchid">#FFC4B5FD</color>
 </resources>
