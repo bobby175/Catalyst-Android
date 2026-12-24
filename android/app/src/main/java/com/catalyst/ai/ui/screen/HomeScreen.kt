@@ -1035,10 +1035,13 @@ private fun AccountCard(
     val isWhiteBrandLogo = sampledBg != null && sampledBg.first.luminance() > 0.92f
     val isBrandColorCard = sampledBg != null && !isWhiteBrandLogo
 
+    val brandStart = if (style.gradientStart.luminance() > 0.90f) style.tint else style.gradientStart
+    val brandEnd = if (style.gradientEnd.luminance() > 0.90f) style.tint else style.gradientEnd
+
     val primaryGradient = if (style.logoKey.equals("krom", ignoreCase = true)) {
         listOf(Color(0xFF6A4FE0), Color(0xFF421C94))
     } else {
-        listOf(style.gradientStart, style.gradientEnd)
+        listOf(brandStart, brandEnd)
     }
 
     val cardBrush: Brush = when {
@@ -1051,8 +1054,8 @@ private fun AccountCard(
         )
         isWhiteBrandLogo -> Brush.verticalGradient(
             listOf(
-                if (isDark) MaterialTheme.colorScheme.surface else Color.White,
-                if (isDark) MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f) else Color(0xFFF6F7FB)
+                brandStart.copy(alpha = if (isDark) 0.34f else 0.16f),
+                brandEnd.copy(alpha = if (isDark) 0.18f else 0.05f)
             )
         )
         else -> Brush.verticalGradient(
@@ -1078,8 +1081,7 @@ private fun AccountCard(
     }
     val borderColor = when {
         isVaultPrimary -> Color.White.copy(alpha = 0.22f)
-        isBrandColorCard -> style.tint.copy(alpha = if (isDark) 0.36f else 0.18f)
-        isWhiteBrandLogo -> MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
+        isBrandColorCard || isWhiteBrandLogo -> style.tint.copy(alpha = if (isDark) 0.36f else 0.18f)
         else -> style.tint.copy(alpha = if (isDark) 0.32f else 0.20f)
     }
     val badgeBg = if (isVaultPrimary) {
