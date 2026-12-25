@@ -698,6 +698,13 @@ private fun MainTabsScreen(
             onAdd = { showAddMenu = !showAddMenu },
             modifier = Modifier.align(Alignment.BottomCenter)
         )
+
+        val homeAiVm: AiFinanceViewModel = viewModel(factory = AiFinanceViewModel.factory(app.container))
+        com.catalyst.ai.ui.screen.FloatingAiChatOverlay(
+            vm = homeAiVm,
+            visible = pagerState.currentPage == 0 && !showAddMenu,
+            onExpandFullScreen = onOpenAiFinance
+        )
     }
 }
 

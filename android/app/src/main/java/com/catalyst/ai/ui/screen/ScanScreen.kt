@@ -85,9 +85,12 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.IntSize
+import com.catalyst.ai.util.CameraFrameCropper
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
@@ -463,6 +466,7 @@ private fun CameraCapture(
     var boundCamera by remember { mutableStateOf<Camera?>(null) }
     var torchOn by remember { mutableStateOf(false) }
     var showTip by remember { mutableStateOf(false) }
+    var previewSize by remember { mutableStateOf(IntSize.Zero) }
 
     val galleryLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.GetContent()
@@ -484,11 +488,17 @@ private fun CameraCapture(
         label = "beamPos"
     )
 
-    Box(Modifier.fillMaxSize()) {
+    Box(
+        Modifier
+            .fillMaxSize()
+            .onSizeChanged { previewSize = it }
+    ) {
         AndroidView(
             modifier = Modifier.fillMaxSize(),
             factory = { c ->
-                val previewView = PreviewView(c)
+                val previewView = PreviewView(c).apply {
+                    scaleType = PreviewView.ScaleType.FILL_CENTER
+                }
                 val providerFuture = ProcessCameraProvider.getInstance(c)
                 providerFuture.addListener({
                     val provider = providerFuture.get()
@@ -511,10 +521,10 @@ private fun CameraCapture(
                 .fillMaxSize()
                 .graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
         ) {
-            val frameLeft = size.width * 0.085f
-            val frameTop = size.height * 0.16f
-            val frameW = size.width * 0.83f
-            val frameH = size.height * 0.56f
+            val frameLeft = size.width * CameraFrameCropper.DEFAULT_FRAME_LEFT
+            val frameTop = size.height * CameraFrameCropper.DEFAULT_FRAME_TOP
+            val frameW = size.width * CameraFrameCropper.DEFAULT_FRAME_WIDTH
+            val frameH = size.height * CameraFrameCropper.DEFAULT_FRAME_HEIGHT
             val cornerR = 24.dp.toPx()
 
             drawRect(color = Color.Black.copy(alpha = 0.52f))
@@ -693,7 +703,7 @@ private fun CameraCapture(
                 border = BorderStroke(1.dp, Color.White.copy(alpha = 0.20f))
             ) {
                 Text(
-                    "Posisikan struk atau bukti transfer di dalam bingkai",
+                    "Hanya area di dalam bingkai yang difoto",
                     color = Color.White.copy(alpha = 0.94f),
                     style = MaterialTheme.typography.labelMedium,
                     fontWeight = FontWeight.Medium,
@@ -756,7 +766,10 @@ private fun CameraCapture(
                                 executor,
                                 object : ImageCapture.OnImageCapturedCallback() {
                                     override fun onCaptureSuccess(image: ImageProxy) {
-                                        val bytes = image.toCompressedJpeg()
+                                        val bytes = image.toCompressedJpeg(
+                                            previewWidth = previewSize.width,
+                                            previewHeight = previewSize.height
+                                        )
                                         image.close()
                                         onCaptured(bytes)
                                     }
@@ -821,22 +834,45 @@ private fun CameraCapture(
     }
 }
 
-private fun ImageProxy.toCompressedJpeg(): ByteArray {
+private fun ImageProxy.toCompressedJpeg(
+    previewWidth: Int = 0,
+    previewHeight: Int = 0
+): ByteArray {
     val buffer = planes[0].buffer
     val raw = ByteArray(buffer.remaining()).also { buffer.get(it) }
     val bmp = BitmapFactory.decodeByteArray(raw, 0, raw.size) ?: return raw
     val rotation = imageInfo.rotationDegrees
     val rotated = if (rotation != 0) {
         val m = Matrix().apply { postRotate(rotation.toFloat()) }
-        Bitmap.createBitmap(bmp, 0, 0, bmp.width, bmp.height, m, true)
+        Bitmap.createBitmap(bmp, 0, 0, bmp.width, bmp.height, m, true).also {
+            if (it !== bmp) bmp.recycle()
+        }
     } else bmp
+
+    val cropRect = CameraFrameCropper.computeCropRect(
+        bitmapWidth = rotated.width,
+        bitmapHeight = rotated.height,
+        previewWidth = previewWidth,
+        previewHeight = previewHeight
+    )
+    val finalBmp = runCatching {
+        Bitmap.createBitmap(
+            rotated,
+            cropRect.left,
+            cropRect.top,
+            cropRect.width,
+            cropRect.height
+        )
+    }.getOrElse { rotated }
+    if (finalBmp !== rotated) rotated.recycle()
 
     val out = ByteArrayOutputStream()
     var quality = 85
     do {
         out.reset()
-        rotated.compress(Bitmap.CompressFormat.JPEG, quality, out)
+        finalBmp.compress(Bitmap.CompressFormat.JPEG, quality, out)
         quality -= 10
     } while (out.size() > 1_200_000 && quality >= 35)
+    finalBmp.recycle()
     return out.toByteArray()
 }

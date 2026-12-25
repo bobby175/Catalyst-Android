@@ -16,6 +16,7 @@ import com.catalyst.ai.data.normalizeCustomBlockRules
 import com.catalyst.ai.network.AppVersionComparator
 import com.catalyst.ai.service.MacroDroidNotificationPayload
 import com.catalyst.ai.service.MacroDroidParser
+import com.catalyst.ai.ui.screen.FloatingBubblePhysics
 import com.catalyst.ai.ui.screen.normalizeCustomCategoryNameInput
 import com.catalyst.ai.ui.screen.resolveCustomCategoryToSave
 import kotlinx.serialization.json.Json
@@ -304,8 +305,87 @@ class BigUpdateV390Test {
         assertTrue(driveResp.ok)
         assertEquals("drive_abc123", driveResp.fileId)
 
-        // Update comparator confirms 26 / 3.9.0 -> 27 / 3.9.1 triggers update
-        assertTrue(AppVersionComparator.isUpdateAvailable(26, "3.9.0", 27, "3.9.1"))
+        // Update comparator confirms 27 / 3.9.1 -> 28 / 3.9.2 triggers update
+        assertTrue(AppVersionComparator.isUpdateAvailable(27, "3.9.1", 28, "3.9.2"))
+    }
+
+    @Test
+    fun `CameraFrameCropper maps FILL_CENTER viewfinder frame precisely to bitmap coordinates`() {
+        // Same aspect ratio (9:16 portrait): 1080x1920 preview, 1080x1920 bitmap
+        val exact = CameraFrameCropper.computeCropRect(
+            bitmapWidth = 1080,
+            bitmapHeight = 1920,
+            previewWidth = 1080,
+            previewHeight = 1920
+        )
+        assertEquals(92, exact.left)
+        assertEquals(307, exact.top)
+        assertEquals(896, exact.width)
+        assertEquals(1075, exact.height)
+
+        // Wider camera sensor (3:4 portrait 1200x1600) displayed in tall screen (1080x2400) via FILL_CENTER
+        // scale = 2400/1600 = 1.5 -> displayedW = 1800 -> offsetX = 360px on preview (240px on bitmap)
+        val wide = CameraFrameCropper.computeCropRect(
+            bitmapWidth = 1200,
+            bitmapHeight = 1600,
+            previewWidth = 1080,
+            previewHeight = 2400,
+            frameLeftRatio = 0.10f,
+            frameTopRatio = 0.20f,
+            frameWidthRatio = 0.80f,
+            frameHeightRatio = 0.50f
+        )
+        assertEquals(312, wide.left)
+        assertEquals(320, wide.top)
+        assertEquals(576, wide.width)
+        assertEquals(800, wide.height)
+    }
+
+    @Test
+    fun `FloatingBubblePhysics always snaps strictly to Left or Right edge and clamps vertically`() {
+        val snapRight = FloatingBubblePhysics.snapToEdge(
+            centerX = 620f,
+            centerY = 1200f,
+            containerWidth = 1080f,
+            containerHeight = 2400f,
+            bubbleSizePx = 156f,
+            minTopPx = 200f,
+            maxBottomPx = 2000f
+        )
+        assertTrue(snapRight.onRightEdge)
+        val (rx, ry) = FloatingBubblePhysics.computePixelPosition(
+            dock = snapRight,
+            containerWidth = 1080f,
+            bubbleSizePx = 156f,
+            edgeMarginPx = 30f,
+            minTopPx = 200f,
+            maxBottomPx = 2000f
+        )
+        assertEquals(1080f - 156f - 30f, rx, 0.5f)
+        assertTrue(ry in 200f..(2000f - 156f))
+
+        // Dragged left of midpoint + past top safe bound -> snaps strictly to LEFT edge and clamps to minTopPx
+        val snapLeft = FloatingBubblePhysics.snapToEdge(
+            centerX = 400f,
+            centerY = 10f,
+            containerWidth = 1080f,
+            containerHeight = 2400f,
+            bubbleSizePx = 156f,
+            minTopPx = 200f,
+            maxBottomPx = 2000f
+        )
+        assertFalse(snapLeft.onRightEdge)
+        assertEquals(0f, snapLeft.verticalFraction, 0.001f)
+        val (lx, ly) = FloatingBubblePhysics.computePixelPosition(
+            dock = snapLeft,
+            containerWidth = 1080f,
+            bubbleSizePx = 156f,
+            edgeMarginPx = 30f,
+            minTopPx = 200f,
+            maxBottomPx = 2000f
+        )
+        assertEquals(30f, lx, 0.5f)
+        assertEquals(200f, ly, 0.5f)
     }
 
     @Test
