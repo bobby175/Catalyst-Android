@@ -27,7 +27,10 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.Delete
@@ -47,19 +50,23 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CenterAlignedTopAppBar
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -79,6 +86,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.catalyst.ai.data.CustomBlockRuleDto
 import com.catalyst.ai.data.ScreenCaptureEntity
 import com.catalyst.ai.receiver.MacroDroidTransactionReceiver
 import com.catalyst.ai.service.MacroDroidParser
@@ -104,6 +112,8 @@ fun AutoCaptureScreen(
     val state by vm.uiState.collectAsState()
     val clipboard = LocalClipboardManager.current
     var proofText by remember { mutableStateOf("") }
+    var showManageBlockRules by remember { mutableStateOf(false) }
+    var blockTargetCapture by remember { mutableStateOf<ScreenCaptureEntity?>(null) }
 
     val screenshotLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.GetContent()
@@ -125,6 +135,17 @@ fun AutoCaptureScreen(
                 navigationIcon = {
                     IconButton(onClick = onBack) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Kembali")
+                    }
+                },
+                actions = {
+                    TextButton(onClick = { showManageBlockRules = true }) {
+                        Icon(Icons.Default.Block, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text(
+                            if (state.customBlockRules.isNotEmpty()) "Blokir (${state.customBlockRules.size})" else "Blokir",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold
+                        )
                     }
                 },
                 colors = TopAppBarDefaults.centerAlignedTopAppBarColors(
@@ -149,6 +170,14 @@ fun AutoCaptureScreen(
                     onRegenerateToken = vm::regenerateMacroDroidToken,
                     onSetCustomToken = vm::setMacroDroidToken,
                     onSimulate = vm::simulateMacroDroidTest
+                )
+            }
+
+            // Filter Blokir Mandiri (1-Tap dari riwayat atau tambah kata/pola iklan sendiri)
+            item {
+                CustomBlockFilterCard(
+                    rules = state.customBlockRules,
+                    onManage = { showManageBlockRules = true }
                 )
             }
 
@@ -205,11 +234,40 @@ fun AutoCaptureScreen(
                         capture = capture,
                         processing = state.processingProof,
                         onConfirm = { vm.confirmPendingCapture(capture) },
-                        onDismiss = { vm.dismissCapture(capture.id) }
+                        onDismiss = { vm.dismissCapture(capture.id) },
+                        onBlockPattern = { blockTargetCapture = capture }
                     )
                 }
             }
         }
+    }
+
+    if (showManageBlockRules) {
+        ManageBlockRulesSheet(
+            rules = state.customBlockRules,
+            onDismiss = { showManageBlockRules = false },
+            onAddRule = { pattern, appFilter ->
+                vm.addCustomBlockRule(pattern = pattern, appFilter = appFilter)
+            },
+            onRemoveRule = vm::removeCustomBlockRule,
+            onTest = vm::testNotificationBlock
+        )
+    }
+
+    blockTargetCapture?.let { cap ->
+        QuickBlockFromCaptureSheet(
+            capture = cap,
+            onDismiss = { blockTargetCapture = null },
+            onConfirmBlock = { pattern, appFilter, alsoDeleteTx ->
+                vm.addCustomBlockRule(
+                    pattern = pattern,
+                    appFilter = appFilter,
+                    deleteTxId = if (alsoDeleteTx) cap.transactionId else null,
+                    deleteCaptureId = if (alsoDeleteTx) cap.id else null
+                )
+                blockTargetCapture = null
+            }
+        )
     }
 }
 
@@ -708,7 +766,8 @@ private fun ScreenCaptureLogCard(
     capture: ScreenCaptureEntity,
     processing: Boolean,
     onConfirm: () -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    onBlockPattern: () -> Unit
 ) {
     val isIncome = capture.parsedType.equals("Pemasukan", ignoreCase = true)
     val color = if (isIncome) Emerald500 else Rose500
@@ -775,9 +834,25 @@ private fun ScreenCaptureLogCard(
                 )
 
                 if (capture.autoSaved) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Icon(Icons.Default.CheckCircle, contentDescription = null, tint = Emerald500, modifier = Modifier.size(14.dp))
-                        Text("Tersimpan", style = MaterialTheme.typography.labelSmall, color = Emerald500, fontWeight = FontWeight.SemiBold)
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.45f),
+                            onClick = onBlockPattern
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(3.dp)
+                            ) {
+                                Icon(Icons.Default.Block, null, tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(12.dp))
+                                Text("Blokir", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.error, fontWeight = FontWeight.SemiBold)
+                            }
+                        }
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Icon(Icons.Default.CheckCircle, contentDescription = null, tint = Emerald500, modifier = Modifier.size(14.dp))
+                            Text("Tersimpan", style = MaterialTheme.typography.labelSmall, color = Emerald500, fontWeight = FontWeight.SemiBold)
+                        }
                     }
                 } else {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -794,23 +869,385 @@ private fun ScreenCaptureLogCard(
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     OutlinedButton(
-                        onClick = onDismiss,
+                        onClick = onBlockPattern,
                         enabled = !processing,
                         modifier = Modifier.weight(1f),
                         shape = RoundedCornerShape(10.dp),
                         contentPadding = PaddingValues(vertical = 6.dp)
                     ) {
-                        Text("Abaikan", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.error)
+                        Icon(Icons.Default.Block, null, modifier = Modifier.size(14.dp), tint = MaterialTheme.colorScheme.error)
+                        Spacer(Modifier.width(4.dp))
+                        Text("Blokir", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.error)
+                    }
+                    OutlinedButton(
+                        onClick = onDismiss,
+                        enabled = !processing,
+                        modifier = Modifier.weight(0.9f),
+                        shape = RoundedCornerShape(10.dp),
+                        contentPadding = PaddingValues(vertical = 6.dp)
+                    ) {
+                        Text("Abaikan", style = MaterialTheme.typography.labelMedium)
                     }
                     Button(
                         onClick = onConfirm,
                         enabled = !processing,
-                        modifier = Modifier.weight(1.4f),
+                        modifier = Modifier.weight(1.3f),
                         shape = RoundedCornerShape(10.dp),
                         colors = ButtonDefaults.buttonColors(containerColor = Emerald500),
                         contentPadding = PaddingValues(vertical = 6.dp)
                     ) {
-                        Text("Simpan ke Saldo", style = MaterialTheme.typography.labelMedium)
+                        Text("Simpan", style = MaterialTheme.typography.labelMedium)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CustomBlockFilterCard(
+    rules: List<CustomBlockRuleDto>,
+    onManage: () -> Unit
+) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(18.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
+        onClick = onManage
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(40.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.45f)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(Icons.Default.Block, contentDescription = null, tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(20.dp))
+            }
+            Column(Modifier.weight(1f)) {
+                Text(
+                    "Filter Blokir Mandiri",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold
+                )
+                Text(
+                    if (rules.isEmpty()) {
+                        "Blokir iklan/notif tertentu dengan 1 tap dari riwayat — otomatis sinkron Cloud."
+                    } else {
+                        "${rules.size} aturan aktif · ${rules.take(2).joinToString(", ") { "\"${it.pattern}\"" }}"
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            OutlinedButton(
+                onClick = onManage,
+                shape = RoundedCornerShape(10.dp),
+                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
+            ) {
+                Text("Atur", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun QuickBlockFromCaptureSheet(
+    capture: ScreenCaptureEntity,
+    onDismiss: () -> Unit,
+    onConfirmBlock: (pattern: String, appFilter: String, alsoDeleteTx: Boolean) -> Unit
+) {
+    val walletHint = remember(capture.appPackage) {
+        MacroDroidParser.extractWalletFromSourceMeta(capture.appPackage)
+            .takeUnless { it.equals("Lainnya", ignoreCase = true) }
+            .orEmpty()
+    }
+    val suggested = remember(capture.id) {
+        MacroDroidParser.suggestBlockPattern(
+            rawText = capture.rawText,
+            merchant = capture.parsedMerchant,
+            deskripsi = capture.parsedDeskripsi
+        )
+    }
+    var pattern by remember(capture.id) { mutableStateOf(suggested) }
+    var limitToApp by remember(capture.id) { mutableStateOf(walletHint.isNotBlank()) }
+    var alsoDeleteTx by remember(capture.id) { mutableStateOf(!capture.transactionId.isNullOrBlank()) }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        containerColor = MaterialTheme.colorScheme.surface
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 28.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Default.Block, null, tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(22.dp))
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    "Blokir Notifikasi Serupa",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.weight(1f)
+                )
+                IconButton(onClick = onDismiss) {
+                    Icon(Icons.Default.Close, contentDescription = "Tutup")
+                }
+            }
+            Text(
+                "Jika ke depan ada notifikasi yang mengandung frasa di bawah ini, Catalyst akan otomatis mengabaikannya (tanpa update aplikasi).",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            OutlinedTextField(
+                value = pattern,
+                onValueChange = { pattern = it.take(120) },
+                label = { Text("Kata / frasa yang diblokir") },
+                placeholder = { Text("Mis. limit buat kamu, cicilan, promo...") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(14.dp)
+            )
+            if (walletHint.isNotBlank()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { limitToApp = !limitToApp },
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Checkbox(checked = limitToApp, onCheckedChange = { limitToApp = it })
+                    Spacer(Modifier.width(4.dp))
+                    Text(
+                        "Berlaku khusus untuk $walletHint saja (tidak memblokir app lain)",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                }
+            }
+            if (!capture.transactionId.isNullOrBlank()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { alsoDeleteTx = !alsoDeleteTx },
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Checkbox(checked = alsoDeleteTx, onCheckedChange = { alsoDeleteTx = it })
+                    Spacer(Modifier.width(4.dp))
+                    Text(
+                        "Sekalian hapus transaksi yang terlanjur tercatat (${formatRupiah(capture.parsedAmount)})",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                }
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                OutlinedButton(
+                    onClick = onDismiss,
+                    modifier = Modifier.weight(1f),
+                    shape = RoundedCornerShape(14.dp)
+                ) {
+                    Text("Batal")
+                }
+                Button(
+                    onClick = {
+                        onConfirmBlock(
+                            pattern.trim(),
+                            if (limitToApp) walletHint else "",
+                            alsoDeleteTx
+                        )
+                    },
+                    enabled = pattern.trim().length >= 2,
+                    modifier = Modifier.weight(1.4f),
+                    shape = RoundedCornerShape(14.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
+                ) {
+                    Text("Blokir Pola Ini", fontWeight = FontWeight.Bold)
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ManageBlockRulesSheet(
+    rules: List<CustomBlockRuleDto>,
+    onDismiss: () -> Unit,
+    onAddRule: (pattern: String, appFilter: String) -> Unit,
+    onRemoveRule: (id: String) -> Unit,
+    onTest: (appName: String, text: String) -> Pair<Boolean, String>
+) {
+    var newPattern by remember { mutableStateOf("") }
+    var newApp by remember { mutableStateOf("") }
+    var testText by remember { mutableStateOf("") }
+    var testResult by remember { mutableStateOf<Pair<Boolean, String>?>(null) }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        containerColor = MaterialTheme.colorScheme.surface
+    ) {
+        LazyColumn(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp),
+            contentPadding = PaddingValues(bottom = 28.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            item {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        "Filter Blokir Mandiri (${rules.size})",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.weight(1f)
+                    )
+                    IconButton(onClick = onDismiss) {
+                        Icon(Icons.Default.Close, contentDescription = "Tutup")
+                    }
+                }
+                Text(
+                    "Aturan ini otomatis tersinkron ke Cloud & dipakai sebelum notifikasi diproses AI.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+
+            item {
+                Card(
+                    shape = RoundedCornerShape(16.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f)),
+                    elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
+                ) {
+                    Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("Tambah Aturan Baru", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+                        OutlinedTextField(
+                            value = newPattern,
+                            onValueChange = { newPattern = it.take(120) },
+                            label = { Text("Kata / frasa iklan yang diblokir") },
+                            placeholder = { Text("Mis. klik buat cek, dana kaget, paylater") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(12.dp)
+                        )
+                        OutlinedTextField(
+                            value = newApp,
+                            onValueChange = { newApp = it.take(60) },
+                            label = { Text("Khusus app (opsional, kosong = semua)") },
+                            placeholder = { Text("Mis. GoPay, DANA, Bank Jago") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(12.dp)
+                        )
+                        Button(
+                            onClick = {
+                                if (newPattern.trim().length >= 2) {
+                                    onAddRule(newPattern.trim(), newApp.trim())
+                                    newPattern = ""
+                                    newApp = ""
+                                }
+                            },
+                            enabled = newPattern.trim().length >= 2,
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(12.dp)
+                        ) {
+                            Icon(Icons.Default.Add, null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Simpan Aturan Blokir", fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+            }
+
+            if (rules.isEmpty()) {
+                item {
+                    Text(
+                        "Belum ada aturan blokir mandiri. Tambahkan di atas atau tekan tombol \"Blokir\" pada riwayat notifikasi.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            } else {
+                items(rules, key = { it.id }) { rule ->
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(Modifier.weight(1f)) {
+                                Text("\"${rule.pattern}\"", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
+                                Text(
+                                    if (rule.appFilter.isBlank()) "Berlaku di semua aplikasi" else "Khusus: ${rule.appFilter}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            IconButton(onClick = { onRemoveRule(rule.id) }) {
+                                Icon(Icons.Default.Delete, contentDescription = "Hapus aturan", tint = MaterialTheme.colorScheme.error)
+                            }
+                        }
+                    }
+                }
+            }
+
+            item {
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                Spacer(Modifier.height(4.dp))
+                Text("Uji Filter Notifikasi", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+                Spacer(Modifier.height(6.dp))
+                OutlinedTextField(
+                    value = testText,
+                    onValueChange = { testText = it; testResult = null },
+                    label = { Text("Tempel contoh teks notifikasi") },
+                    placeholder = { Text("Mis. Limit buat kamu bayar QRIS nambah Rp500.000") },
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(12.dp)
+                )
+                Spacer(Modifier.height(8.dp))
+                OutlinedButton(
+                    onClick = { testResult = onTest(newApp, testText) },
+                    enabled = testText.isNotBlank(),
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(12.dp)
+                ) {
+                    Text("Cek Apakah Terblokir")
+                }
+                testResult?.let { (blocked, msg) ->
+                    Spacer(Modifier.height(6.dp))
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = if (blocked) Emerald100.copy(alpha = 0.65f) else Rose100.copy(alpha = 0.65f)
+                    ) {
+                        Text(
+                            msg,
+                            style = MaterialTheme.typography.bodySmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = if (blocked) Emerald700 else Rose700,
+                            modifier = Modifier.padding(10.dp)
+                        )
                     }
                 }
             }

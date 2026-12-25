@@ -8,6 +8,7 @@ import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.catalyst.ai.data.AppContainer
+import com.catalyst.ai.data.CustomBlockRuleDto
 import com.catalyst.ai.data.ScreenCaptureDao
 import com.catalyst.ai.data.ScreenCaptureEntity
 import com.catalyst.ai.data.TransactionEntity
@@ -39,7 +40,8 @@ data class AutoCaptureUiState(
     val macroDroidAutoSave: Boolean = false,
     val macroDroidToken: String = "",
     val webhookUrl: String = "",
-    val webhookSecret: String = ""
+    val webhookSecret: String = "",
+    val customBlockRules: List<CustomBlockRuleDto> = emptyList()
 )
 
 class AutoCaptureViewModel(
@@ -73,7 +75,8 @@ class AutoCaptureViewModel(
                         macroDroidAutoSave = s.macroDroidAutoSave,
                         macroDroidToken = s.macroDroidToken,
                         webhookUrl = s.webhookUrl,
-                        webhookSecret = s.webhookSecret
+                        webhookSecret = s.webhookSecret,
+                        customBlockRules = s.customBlockRules
                     )
                 }
             }
@@ -100,6 +103,7 @@ class AutoCaptureViewModel(
                         defaultAccount = "Lainnya"
                     )
                     val txId = UUID.randomUUID().toString()
+                    val localPhoto = container.receiptPhotoStore.saveCompressedBytes(bytes, txId).orEmpty()
                     val tx = TransactionEntity(
                         id = txId,
                         tanggal = parsed.tanggal.ifBlank { todayIso() },
@@ -110,7 +114,8 @@ class AutoCaptureViewModel(
                         deskripsi = parsed.deskripsi.ifBlank { "Impor dari screenshot bukti transaksi" },
                         jumlah = parsed.total,
                         sumber = "screenshot",
-                        akun = resolvedAkun
+                        akun = resolvedAkun,
+                        receiptLocalPath = localPhoto
                     )
                     container.repository.saveAndSync(tx, notify = true)
                     screenCaptureDao.insert(
@@ -345,6 +350,79 @@ class AutoCaptureViewModel(
     fun dismissCapture(captureId: String) {
         viewModelScope.launch {
             withContext(Dispatchers.IO) { screenCaptureDao.deleteById(captureId) }
+        }
+    }
+
+    fun addCustomBlockRule(
+        pattern: String,
+        appFilter: String = "",
+        deleteTxId: String? = null,
+        deleteCaptureId: String? = null
+    ) {
+        viewModelScope.launch {
+            val saved = container.settingsRepository.addCustomBlockRule(pattern, appFilter)
+            if (saved == null) {
+                _uiState.update {
+                    it.copy(
+                        statusMessage = "Pola blokir minimal 2 karakter.",
+                        statusIsError = true
+                    )
+                }
+                return@launch
+            }
+            var txDeleted = false
+            withContext(Dispatchers.IO) {
+                if (!deleteTxId.isNullOrBlank()) {
+                    runCatching {
+                        container.repository.delete(deleteTxId)
+                        txDeleted = true
+                    }
+                }
+                if (!deleteCaptureId.isNullOrBlank()) {
+                    runCatching { screenCaptureDao.deleteById(deleteCaptureId) }
+                }
+            }
+            val scopeLabel = if (saved.appFilter.isBlank()) "semua app" else saved.appFilter
+            _uiState.update {
+                it.copy(
+                    statusMessage = buildString {
+                        append("Filter blokir aktif: \"${saved.pattern}\" ($scopeLabel)")
+                        if (txDeleted) append(" · transaksi terkait ikut dihapus")
+                    },
+                    statusIsError = false
+                )
+            }
+        }
+    }
+
+    fun removeCustomBlockRule(id: String) {
+        container.settingsRepository.removeCustomBlockRule(id)
+        _uiState.update {
+            it.copy(statusMessage = "Aturan blokir dihapus.", statusIsError = false)
+        }
+    }
+
+    fun testNotificationBlock(appName: String, rawText: String): Pair<Boolean, String> {
+        val cleanText = rawText.trim()
+        if (cleanText.isBlank()) return false to "Masukkan teks notifikasi untuk diuji."
+        val payload = MacroDroidNotificationPayload(
+            appName = appName.trim(),
+            title = "",
+            text = cleanText
+        )
+        val rules = container.settingsRepository.get().customBlockRules
+        MacroDroidParser.matchesCustomBlockRule(payload, rules)?.let { matched ->
+            val scope = if (matched.appFilter.isBlank()) "semua app" else matched.appFilter
+            return true to "TERBLOKIR oleh filter mandiri: \"${matched.pattern}\" ($scope)"
+        }
+        if (MacroDroidParser.isIgnoredNotification("", cleanText, "")) {
+            return true to "TERBLOKIR otomatis oleh filter anti-iklan bawaan Catalyst."
+        }
+        val parsed = MacroDroidParser.parseLocally(payload)
+        return if (parsed == null) {
+            true to "DIABAIKAN (tidak terdeteksi sebagai transaksi keuangan selesai)."
+        } else {
+            false to "LOLOS filter → akan dicatat sebagai ${parsed.type.display} ${formatRupiah(parsed.amount)} (${parsed.wallet})."
         }
     }
 

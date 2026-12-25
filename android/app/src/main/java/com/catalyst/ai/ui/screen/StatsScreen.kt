@@ -134,7 +134,11 @@ private val STATS_SECTION_META = listOf(
 )
 
 @Composable
-fun StatsScreen(vm: StatsViewModel, onTabungGoal: (String) -> Unit = {}) {
+fun StatsScreen(
+    vm: StatsViewModel,
+    onTabungGoal: (String) -> Unit = {},
+    onOpenAiFinance: () -> Unit = {}
+) {
     val state by vm.state.collectAsState()
     val prefs by vm.statsPrefs.collectAsState()
     val hideBalance by vm.hideBalance.collectAsState()
@@ -233,7 +237,8 @@ fun StatsScreen(vm: StatsViewModel, onTabungGoal: (String) -> Unit = {}) {
                         loading = aiLoading,
                         error = aiError,
                         onAnalyze = vm::analyzeWithAi,
-                        onClear = vm::clearAiInsight
+                        onClear = vm::clearAiInsight,
+                        onOpenAiFinance = onOpenAiFinance
                     )
                     "heatmap" -> SpendingHeatmapCard(
                         state = state,
@@ -614,7 +619,8 @@ private fun AiAndQuickInsightCard(
     loading: Boolean,
     error: String?,
     onAnalyze: () -> Unit,
-    onClear: () -> Unit
+    onClear: () -> Unit,
+    onOpenAiFinance: () -> Unit = {}
 ) {
     ChartCard {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -635,10 +641,17 @@ private fun AiAndQuickInsightCard(
                     fontWeight = FontWeight.ExtraBold
                 )
                 Text(
-                    "Ringkasan cepat otomatis + analisis mendalam dari Gemini.",
+                    "Ringkasan cepat otomatis + diskusi langsung dengan AI Finance.",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
+            }
+            OutlinedButton(
+                onClick = onOpenAiFinance,
+                shape = CircleShape,
+                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+            ) {
+                Text("Chat AI ›", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
             }
         }
 

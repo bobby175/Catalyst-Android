@@ -23,9 +23,11 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         CryptoAssetEntity::class,
         BankPocketEntity::class,
         BankDepositEntity::class,
-        BusinessTransactionEntity::class
+        BusinessTransactionEntity::class,
+        CreditCardEntity::class,
+        CreditInstallmentEntity::class
     ],
-    version = 14,
+    version = 15,
     // Schema diekspor ke app/schemas agar migration manual bisa ditulis ke depan.
     exportSchema = true
 )
@@ -42,6 +44,7 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun cryptoDao(): CryptoDao
     abstract fun bankVaultDao(): BankVaultDao
     abstract fun businessDao(): BusinessDao
+    abstract fun creditCardDao(): CreditCardDao
 
     companion object {
         @Volatile private var instance: AppDatabase? = null
@@ -265,6 +268,60 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        private val MIGRATION_14_15 = object : Migration(14, 15) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                // Lampiran foto struk (hybrid Google Drive + lokal HP)
+                db.execSQL("ALTER TABLE `transactions` ADD COLUMN `receiptLocalPath` TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE `transactions` ADD COLUMN `receiptCloudId` TEXT NOT NULL DEFAULT ''")
+
+                // Kartu Kredit & PayLater
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `credit_cards` (
+                        `id` TEXT NOT NULL,
+                        `name` TEXT NOT NULL,
+                        `issuer` TEXT NOT NULL,
+                        `cardType` TEXT NOT NULL,
+                        `lastFour` TEXT NOT NULL,
+                        `creditLimit` REAL NOT NULL,
+                        `billingDay` INTEGER NOT NULL,
+                        `dueDay` INTEGER NOT NULL,
+                        `linkedAccount` TEXT NOT NULL,
+                        `accentHex` TEXT NOT NULL,
+                        `active` INTEGER NOT NULL,
+                        `createdAt` INTEGER NOT NULL,
+                        `updatedAt` INTEGER NOT NULL,
+                        PRIMARY KEY(`id`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_credit_cards_active` ON `credit_cards` (`active`)")
+
+                // Cicilan Kartu Kredit / PayLater
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `credit_installments` (
+                        `id` TEXT NOT NULL,
+                        `cardId` TEXT NOT NULL,
+                        `title` TEXT NOT NULL,
+                        `totalAmount` REAL NOT NULL,
+                        `tenorMonths` INTEGER NOT NULL,
+                        `paidMonths` INTEGER NOT NULL,
+                        `monthlyAmount` REAL NOT NULL,
+                        `interestRateMonthly` REAL NOT NULL,
+                        `startDate` TEXT NOT NULL,
+                        `catatan` TEXT NOT NULL,
+                        `active` INTEGER NOT NULL,
+                        `createdAt` INTEGER NOT NULL,
+                        `updatedAt` INTEGER NOT NULL,
+                        PRIMARY KEY(`id`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_credit_installments_cardId_active` ON `credit_installments` (`cardId`, `active`)")
+            }
+        }
+
         fun get(context: Context): AppDatabase = instance ?: synchronized(this) {
             instance ?: Room.databaseBuilder(
                 context.applicationContext,
@@ -278,7 +335,8 @@ abstract class AppDatabase : RoomDatabase() {
                     MIGRATION_10_11,
                     MIGRATION_11_12,
                     MIGRATION_12_13,
-                    MIGRATION_13_14
+                    MIGRATION_13_14,
+                    MIGRATION_14_15
                 )
                 .fallbackToDestructiveMigration()
                 .build()

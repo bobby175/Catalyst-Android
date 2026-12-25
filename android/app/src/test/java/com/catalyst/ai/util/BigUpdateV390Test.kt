@@ -1,0 +1,307 @@
+package com.catalyst.ai.util
+
+import com.catalyst.ai.data.BankDepositEntity
+import com.catalyst.ai.data.BudgetEntity
+import com.catalyst.ai.data.CreditCardEntity
+import com.catalyst.ai.data.CreditInstallmentEntity
+import com.catalyst.ai.data.CryptoAssetEntity
+import com.catalyst.ai.data.CustomBlockRuleDto
+import com.catalyst.ai.data.DashboardDataResponse
+import com.catalyst.ai.data.DebtEntity
+import com.catalyst.ai.data.DebtType
+import com.catalyst.ai.data.TransactionEntity
+import com.catalyst.ai.data.UploadReceiptPhotoResponse
+import com.catalyst.ai.data.normalizeCustomBlockRules
+import com.catalyst.ai.network.AppVersionComparator
+import com.catalyst.ai.service.MacroDroidNotificationPayload
+import com.catalyst.ai.service.MacroDroidParser
+import kotlinx.serialization.json.Json
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class BigUpdateV390Test {
+
+    // ── 1. Filter Blokir Mandiri ───────────────────────────────────────────
+
+    @Test
+    fun `normalizeCustomBlockRules deduplicates, drops too-short patterns, and preserves app scope`() {
+        val raw = listOf(
+            CustomBlockRuleDto(id = "r1", pattern = "  Cashback   Voucher ", appFilter = "GoPay", createdAt = 100L),
+            CustomBlockRuleDto(id = "r2", pattern = "cashback voucher", appFilter = "gopay", createdAt = 200L),
+            CustomBlockRuleDto(id = "r3", pattern = "x", appFilter = "", createdAt = 300L),
+            CustomBlockRuleDto(id = "r4", pattern = "Promo Flash Sale", appFilter = "", createdAt = 400L)
+        )
+        val norm = normalizeCustomBlockRules(raw)
+        assertEquals(2, norm.size)
+        assertEquals("Cashback Voucher", norm[0].pattern)
+        assertEquals("GoPay", norm[0].appFilter)
+        assertEquals("Promo Flash Sale", norm[1].pattern)
+        assertEquals("", norm[1].appFilter)
+    }
+
+    @Test
+    fun `MacroDroidParser matchesCustomBlockRule honors global vs app-scoped rules and suggests clean pattern`() {
+        val rules = listOf(
+            CustomBlockRuleDto(id = "r1", pattern = "limit buat kamu", appFilter = "GoPay"),
+            CustomBlockRuleDto(id = "r2", pattern = "dana kaget spesial", appFilter = "")
+        )
+
+        val gopayPromo = MacroDroidNotificationPayload(
+            appPackage = "com.gojek.app",
+            appName = "GoPay",
+            title = "GoPay Later",
+            text = "Limit buat kamu bayar QRIS nambah Rp500.000. Klik di sini!"
+        )
+        val matchedGoPay = MacroDroidParser.matchesCustomBlockRule(gopayPromo, rules)
+        assertNotNull(matchedGoPay)
+        assertEquals("r1", matchedGoPay?.id)
+
+        // App-scoped rule for GoPay should NOT block an unrelated bank app
+        val bcaNotif = MacroDroidNotificationPayload(
+            appPackage = "com.bca",
+            appName = "BCA",
+            title = "Info",
+            text = "Limit buat kamu sudah aktif"
+        )
+        assertNull(MacroDroidParser.matchesCustomBlockRule(bcaNotif, rules))
+
+        // Global rule (appFilter = "") blocks across any app
+        val danaPromo = MacroDroidNotificationPayload(
+            appPackage = "id.dana",
+            appName = "DANA",
+            title = "DANA Kaget Spesial Hari Ini",
+            text = "Klaim Rp 50.000 sekarang"
+        )
+        val matchedGlobal = MacroDroidParser.matchesCustomBlockRule(danaPromo, rules)
+        assertNotNull(matchedGlobal)
+        assertEquals("r2", matchedGlobal?.id)
+
+        // Suggested pattern strips dynamic Rp nominal so it matches future promos too
+        val suggestion = MacroDroidParser.suggestBlockPattern(
+            rawText = "Limit buat kamu bayar QRIS nambah Rp500.000. Klik di sini"
+        )
+        assertFalse(suggestion.contains("500.000"))
+        assertTrue(suggestion.lowercase().contains("limit buat kamu"))
+    }
+
+    // ── 2. Kartu Kredit & PayLater Khusus ──────────────────────────────────
+
+    @Test
+    fun `CreditCardCalculator computes revolving, installments, utilization, and due countdown accurately`() {
+        val card = CreditCardEntity(
+            id = "cc_bca",
+            name = "BCA Everyday Card",
+            issuer = "BCA",
+            cardType = CreditCardEntity.TYPE_CREDIT_CARD,
+            linkedAccount = "BCA Everyday Card",
+            creditLimit = 10_000_000.0,
+            billingDay = 15,
+            dueDay = 28,
+            lastFour = "4821",
+            active = true
+        )
+        val txs = listOf(
+            // Belanja pakai kartu kredit → saldo minus Rp 1.500.000
+            TransactionEntity(
+                id = "tx1", tanggal = "2026-12-10", jam = "12:00",
+                tipe = "Pengeluaran", kategori = "Belanja",
+                merchant = "Uniqlo", deskripsi = "", jumlah = 1_500_000.0,
+                sumber = "manual", akun = "BCA Everyday Card"
+            ),
+            // Pembayaran sebagian tagihan → saldo +Rp 500.000 (sisa revolving = Rp 1.000.000)
+            TransactionEntity(
+                id = "tx2", tanggal = "2026-12-12", jam = "14:00",
+                tipe = "Pemasukan", kategori = "Transfer",
+                merchant = "Bayar Tagihan", deskripsi = "", jumlah = 500_000.0,
+                sumber = "manual", akun = "BCA Everyday Card"
+            )
+        )
+        val inst = listOf(
+            // Cicilan 6x @ Rp 500.000, sudah bayar 2x → sisa 4x = Rp 2.000.000
+            CreditInstallmentEntity(
+                id = "inst1", cardId = "cc_bca", title = "iBox MacBook",
+                totalAmount = 3_000_000.0, tenorMonths = 6, paidMonths = 2,
+                monthlyAmount = 500_000.0, startDate = "2026-10-01", active = true
+            )
+        )
+
+        val summary = CreditCardCalculator.summarizeCard(card, txs, inst, todayIso = "2026-12-20")
+        assertEquals(1_000_000.0, summary.revolvingUsed, 0.01)
+        assertEquals(2_000_000.0, summary.installmentRemaining, 0.01)
+        assertEquals(500_000.0, summary.monthlyInstallmentDue, 0.01)
+        assertEquals(3_000_000.0, summary.totalUsed, 0.01)
+        assertEquals(7_000_000.0, summary.availableLimit, 0.01)
+        assertEquals(30.0, summary.utilizationPct, 0.01)
+        assertEquals(1_500_000.0, summary.estimatedCurrentBill, 0.01)
+        assertEquals("2026-12-28", summary.nextDueDate)
+        assertEquals(8, summary.daysUntilDue)
+        assertEquals("2027-01-15", summary.nextBillingDate)
+
+        // Monthly installment helper with 0% vs flat interest
+        assertEquals(500_000.0, CreditCardCalculator.calculateMonthlyInstallment(3_000_000.0, 6, 0.0), 0.01)
+        assertEquals(530_000.0, CreditCardCalculator.calculateMonthlyInstallment(3_000_000.0, 6, 1.0), 0.01)
+    }
+
+    // ── 3. AI Finance Coach ────────────────────────────────────────────────
+
+    @Test
+    fun `AiFinanceContextBuilder builds grounded financial health snapshot and local fallback replies`() {
+        val txs = listOf(
+            TransactionEntity(
+                id = "t1", tanggal = "2026-12-01", jam = "09:00",
+                tipe = "Pemasukan", kategori = "Gaji", merchant = "PT Maju",
+                deskripsi = "", jumlah = 10_000_000.0, sumber = "manual", akun = "Krom Bank"
+            ),
+            TransactionEntity(
+                id = "t2", tanggal = "2026-12-05", jam = "13:00",
+                tipe = "Pengeluaran", kategori = "Makanan", merchant = "Resto",
+                deskripsi = "", jumlah = 2_500_000.0, sumber = "manual", akun = "Krom Bank"
+            ),
+            TransactionEntity(
+                id = "t3", tanggal = "2026-11-15", jam = "13:00",
+                tipe = "Pengeluaran", kategori = "Makanan", merchant = "Cafe",
+                deskripsi = "", jumlah = 3_000_000.0, sumber = "manual", akun = "Krom Bank"
+            )
+        )
+        val budgets = listOf(
+            BudgetEntity(id = "b1", kategori = "Makanan", limitAmount = 2_500_000.0, bulan = "2026-12", enabled = true)
+        )
+        val deposits = listOf(
+            BankDepositEntity(
+                id = "d1", bankName = "Krom Bank", title = "Deposito 3B",
+                sourceAccount = "Krom Bank",
+                principal = 5_000_000.0, startDate = "2026-10-01", maturityDate = "2027-01-01",
+                status = BankDepositEntity.STATUS_ACTIVE
+            )
+        )
+        val crypto = listOf(
+            CryptoAssetEntity(
+                id = "c1", coinId = "bitcoin", symbol = "BTC", name = "Bitcoin",
+                quantity = 0.01, avgBuyPriceIdr = 100_000_000.0, lastPriceIdr = 150_000_000.0
+            )
+        )
+        val debts = listOf(
+            DebtEntity(
+                id = "h1", tipe = DebtType.HUTANG.code, personName = "Andi",
+                amount = 500_000.0, paidAmount = 200_000.0, settled = false
+            )
+        )
+
+        val snap = AiFinanceContextBuilder.build(
+            transactions = txs,
+            budgets = budgets,
+            goals = emptyList(),
+            debts = debts,
+            crypto = crypto,
+            pockets = emptyList(),
+            deposits = deposits,
+            creditCards = emptyList(),
+            creditInstallments = emptyList(),
+            currentYm = "2026-12",
+            todayIso = "2026-12-25"
+        )
+
+        // Cash = 10M - 2.5M - 3M = 4.5M; Deposit = 5M; Crypto = 1.5M → Net Worth = 11M
+        assertEquals(4_500_000.0, snap.totalCashAsset, 0.01)
+        assertEquals(5_000_000.0, snap.totalDepositLocked, 0.01)
+        assertEquals(1_500_000.0, snap.totalCryptoValue, 0.01)
+        assertEquals(11_000_000.0, snap.totalNetWorth, 0.01)
+        assertEquals(75.0, snap.savingsRatePct, 0.01)
+        assertEquals(1, snap.budgetWarnings.size)
+        assertEquals(300_000.0, snap.totalDebtOwed, 0.01)
+        assertTrue(snap.healthScore in 10..100)
+        assertTrue(snap.promptContext.contains("Makanan"))
+
+        val replyBoros = AiFinanceContextBuilder.buildLocalFallbackReply(snap, "Kenapa aku boros bulan ini?")
+        assertTrue(replyBoros.contains("Makanan"))
+        val replyBudget = AiFinanceContextBuilder.buildLocalFallbackReply(snap, "Cek budget yang hampir jebol")
+        assertTrue(replyBudget.contains("100%"))
+    }
+
+    // ── 4. Code.gs v14 Serialization & Foto Struk Hybrid ───────────────────
+
+    @Test
+    fun `Code gs v14 DTOs deserialize receiptCloudId, customBlockRules, creditCards and Drive response cleanly`() {
+        val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
+
+        val v14Payload = """
+            {
+              "ok": true,
+              "apiVersion": 14,
+              "transactions": [
+                {
+                  "id": "tx_99",
+                  "tanggal": "2026-12-25",
+                  "jam": "10:30",
+                  "tipe": "Pengeluaran",
+                  "kategori": "Makanan",
+                  "merchant": "Kopi Kenangan",
+                  "deskripsi": "Es Kopi",
+                  "jumlah": 28000,
+                  "sumber": "scan",
+                  "akun": "BCA",
+                  "receiptCloudId": "1AbCdEfGhIjKlMnOpQrStUvWxYz"
+                }
+              ],
+              "creditCards": [
+                {
+                  "id": "cc_1",
+                  "name": "Kredivo",
+                  "issuer": "Kredivo",
+                  "cardType": "PAYLATER",
+                  "linkedAccount": "Kredivo",
+                  "creditLimit": 5000000,
+                  "billingDay": 1,
+                  "dueDay": 25,
+                  "active": true
+                }
+              ],
+              "creditInstallments": [
+                {
+                  "id": "ci_1",
+                  "cardId": "cc_1",
+                  "title": "Tokopedia",
+                  "totalAmount": 1200000,
+                  "tenorMonths": 3,
+                  "paidMonths": 1,
+                  "monthlyAmount": 400000,
+                  "active": true
+                }
+              ],
+              "accountPrefs": {
+                "accountOrder": ["Krom Bank", "BCA"],
+                "addedAccounts": ["Krom Bank"],
+                "customAccountGroups": {},
+                "moneyOrder": ["debt", "credit", "vault"],
+                "customBlockRules": [
+                  {"id": "br_1", "pattern": "limit buat kamu", "appFilter": "GoPay", "createdAt": 1798100000000}
+                ],
+                "updatedAt": 1798100000000
+              }
+            }
+        """.trimIndent()
+
+        val resp = json.decodeFromString(DashboardDataResponse.serializer(), v14Payload)
+        assertEquals(14, resp.apiVersion)
+        assertEquals("1AbCdEfGhIjKlMnOpQrStUvWxYz", resp.transactions?.first()?.receiptCloudId)
+        assertEquals(1, resp.creditCards?.size)
+        assertEquals("PAYLATER", resp.creditCards?.first()?.cardType)
+        assertEquals(1, resp.creditInstallments?.size)
+        assertEquals(1, resp.accountPrefs?.customBlockRules?.size)
+        assertEquals("limit buat kamu", resp.accountPrefs?.customBlockRules?.first()?.pattern)
+
+        val driveResp = json.decodeFromString(
+            UploadReceiptPhotoResponse.serializer(),
+            """{"ok":true,"fileId":"drive_abc123","name":"struk_tx_99.jpg","folderName":"Catalyst Struk"}"""
+        )
+        assertTrue(driveResp.ok)
+        assertEquals("drive_abc123", driveResp.fileId)
+
+        // Update comparator confirms 25 / 3.8.6 -> 26 / 3.9.0 triggers update
+        assertTrue(AppVersionComparator.isUpdateAvailable(25, "3.8.6", 26, "3.9.0"))
+    }
+}

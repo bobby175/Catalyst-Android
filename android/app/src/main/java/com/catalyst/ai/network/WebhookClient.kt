@@ -27,11 +27,22 @@ import com.catalyst.ai.data.BusinessListRequest
 import com.catalyst.ai.data.BusinessListResponse
 import com.catalyst.ai.data.BusinessSyncRequest
 import com.catalyst.ai.data.BusinessTransactionDto
+import com.catalyst.ai.data.CreditCardDeleteRequest
+import com.catalyst.ai.data.CreditCardDto
+import com.catalyst.ai.data.CreditCardSyncRequest
+import com.catalyst.ai.data.CreditInstallmentDeleteRequest
+import com.catalyst.ai.data.CreditInstallmentDto
+import com.catalyst.ai.data.CreditInstallmentSyncRequest
 import com.catalyst.ai.data.CryptoAssetDto
 import com.catalyst.ai.data.CryptoDeleteRequest
 import com.catalyst.ai.data.CryptoListRequest
 import com.catalyst.ai.data.CryptoListResponse
 import com.catalyst.ai.data.CryptoSyncRequest
+import com.catalyst.ai.data.DeleteReceiptPhotoRequest
+import com.catalyst.ai.data.GetReceiptPhotoRequest
+import com.catalyst.ai.data.GetReceiptPhotoResponse
+import com.catalyst.ai.data.UploadReceiptPhotoRequest
+import com.catalyst.ai.data.UploadReceiptPhotoResponse
 import com.catalyst.ai.data.DebtDeleteRequest
 import com.catalyst.ai.data.DebtDto
 import com.catalyst.ai.data.DebtListRequest
@@ -471,6 +482,70 @@ class WebhookClient(
 
     suspend fun deletePocket(id: String): Boolean = withContext(Dispatchers.IO) {
         postMainJson { sec -> BankPocketDeleteRequest(secret = sec, id = id) }
+    }
+
+    // ---------- Kartu Kredit & PayLater cloud sync (API v14) ----------
+
+    suspend fun syncCreditCard(card: CreditCardDto): Boolean = withContext(Dispatchers.IO) {
+        postMainJson { sec -> CreditCardSyncRequest(secret = sec, creditCard = card) }
+    }
+
+    suspend fun deleteCreditCard(id: String): Boolean = withContext(Dispatchers.IO) {
+        postMainJson { sec -> CreditCardDeleteRequest(secret = sec, id = id) }
+    }
+
+    suspend fun syncCreditInstallment(item: CreditInstallmentDto): Boolean = withContext(Dispatchers.IO) {
+        postMainJson { sec -> CreditInstallmentSyncRequest(secret = sec, creditInstallment = item) }
+    }
+
+    suspend fun deleteCreditInstallment(id: String): Boolean = withContext(Dispatchers.IO) {
+        postMainJson { sec -> CreditInstallmentDeleteRequest(secret = sec, id = id) }
+    }
+
+    // ---------- Google Drive Receipt Photo sync (API v14) ----------
+
+    suspend fun uploadReceiptPhoto(
+        txId: String,
+        base64: String,
+        fileName: String = "struk_$txId.jpg"
+    ): UploadReceiptPhotoResponse = withContext(Dispatchers.IO) {
+        val s = settings.get()
+        ensureConfigured(s.webhookUrl)
+        val body = json.encodeToString(
+            UploadReceiptPhotoRequest(
+                secret = s.webhookSecret,
+                txId = txId,
+                fileName = fileName,
+                base64 = base64
+            )
+        ).toRequestBody("application/json".toMediaType())
+        val resp = post(s.webhookUrl, body, parseAs = {
+            json.decodeFromString<UploadReceiptPhotoResponse>(it)
+        }, fallback = { code, raw ->
+            UploadReceiptPhotoResponse(ok = false, error = friendlyPayloadError(s.webhookUrl, code, raw))
+        })
+        if (!resp.ok) throw IOException(resp.error ?: "Gagal mengunggah foto struk ke Google Drive")
+        resp
+    }
+
+    suspend fun getReceiptPhoto(fileId: String): GetReceiptPhotoResponse = withContext(Dispatchers.IO) {
+        val s = settings.get()
+        ensureConfigured(s.webhookUrl)
+        val body = json.encodeToString(
+            GetReceiptPhotoRequest(secret = s.webhookSecret, fileId = fileId)
+        ).toRequestBody("application/json".toMediaType())
+        val resp = post(s.webhookUrl, body, parseAs = {
+            json.decodeFromString<GetReceiptPhotoResponse>(it)
+        }, fallback = { code, raw ->
+            GetReceiptPhotoResponse(ok = false, error = friendlyPayloadError(s.webhookUrl, code, raw))
+        })
+        if (!resp.ok) throw IOException(resp.error ?: "Gagal memuat foto struk dari Google Drive")
+        resp
+    }
+
+    suspend fun deleteReceiptPhoto(fileId: String): Boolean = withContext(Dispatchers.IO) {
+        if (fileId.isBlank()) return@withContext false
+        postMainJson { sec -> DeleteReceiptPhotoRequest(secret = sec, fileId = fileId) }
     }
 
     suspend fun fetchPockets(): List<BankPocketDto> = withContext(Dispatchers.IO) {

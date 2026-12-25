@@ -80,7 +80,7 @@ class WalletSyncAndUpdateTest {
     fun `normalizeMoneyOrder deduplicates, ignores unknown ids, and appends missing defaults`() {
         assertEquals(DEFAULT_MONEY_ORDER, normalizeMoneyOrder(emptyList()))
         assertEquals(
-            listOf("vault", "crypto", "debt", "budget", "goal", "recurring", "envelope"),
+            listOf("vault", "crypto", "debt", "credit", "budget", "goal", "recurring", "envelope"),
             normalizeMoneyOrder(listOf("VAULT", "crypto", "vault", "unknown_card"))
         )
     }
@@ -152,10 +152,11 @@ class WalletSyncAndUpdateTest {
         // Middle slot (index 2, center 246)
         assertEquals(2, MoneyDragMath.computeDragTargetIndex(245f, 7, tops, heights, 100f, 92f))
 
-        val movedUp = MoneyDragMath.moveItem(DEFAULT_MONEY_ORDER, 6, 0)
+        val lastIdx = DEFAULT_MONEY_ORDER.lastIndex
+        val movedUp = MoneyDragMath.moveItem(DEFAULT_MONEY_ORDER, lastIdx, 0)
         assertEquals("envelope", movedUp.first())
         assertEquals(DEFAULT_MONEY_ORDER.size, movedUp.size)
-        val movedDown = MoneyDragMath.moveItem(movedUp, 0, 6)
+        val movedDown = MoneyDragMath.moveItem(movedUp, 0, lastIdx)
         assertEquals(DEFAULT_MONEY_ORDER, movedDown)
     }
 

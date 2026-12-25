@@ -10,7 +10,8 @@ import java.util.UUID
 
 class TransactionRepository(
     private val dao: TransactionDao,
-    private val webhook: WebhookClient
+    private val webhook: WebhookClient,
+    private val photoStore: ReceiptPhotoStore? = null
 ) {
     /** Hook yang di-set oleh AppContainer; null kalau belum di-bind. */
     @Volatile var onAfterSave: (suspend (TransactionEntity) -> Unit)? = null
@@ -51,6 +52,40 @@ class TransactionRepository(
         return cleanTx
     }
 
+    /**
+     * Jika transaksi punya foto lokal namun belum punya `receiptCloudId` dan mode Cloud aktif,
+     * unggah foto terkompresi ke Google Drive (`Catalyst Struk/`) lalu simpan `fileId`-nya.
+     * Jika gagal (mis. offline / izin Drive belum diaktifkan), foto lokal tetap aman dan tidak memblokir simpan transaksi.
+     */
+    private suspend fun maybeUploadReceiptToDrive(tx: TransactionEntity): TransactionEntity {
+        if (!webhook.isConfigured) return tx
+        if (tx.receiptCloudId.isNotBlank() || tx.receiptLocalPath.isBlank()) return tx
+        val store = photoStore ?: return tx
+        val base64 = runCatching { store.readAsBase64(tx.receiptLocalPath) }.getOrNull() ?: return tx
+        val uploaded = runCatching {
+            webhook.uploadReceiptPhoto(txId = tx.id, base64 = base64)
+        }.getOrNull() ?: return tx
+        if (!uploaded.ok || uploaded.fileId.isBlank()) return tx
+        val updated = tx.copy(receiptCloudId = uploaded.fileId)
+        dao.upsert(updated)
+        return updated
+    }
+
+    /**
+     * Pastikan foto struk tersedia di cache lokal HP. Jika hanya ada `receiptCloudId` (mis. setelah
+     * ganti HP atau diunggah dari Web Dashboard), unduh dari Google Drive lalu cache lokal.
+     */
+    suspend fun ensureReceiptPhotoLocal(tx: TransactionEntity): String? {
+        val store = photoStore ?: return null
+        if (store.exists(tx.receiptLocalPath)) return tx.receiptLocalPath
+        if (tx.receiptCloudId.isBlank() || !webhook.isConfigured) return null
+        val resp = runCatching { webhook.getReceiptPhoto(tx.receiptCloudId) }.getOrNull() ?: return null
+        if (!resp.ok || resp.base64.isBlank()) return null
+        val cachedPath = store.saveBase64ToCache(resp.base64, tx.id) ?: return null
+        dao.upsert(tx.copy(receiptLocalPath = cachedPath))
+        return cachedPath
+    }
+
     suspend fun syncSingle(
         tx: TransactionEntity,
         notify: Boolean = true,
@@ -60,14 +95,15 @@ class TransactionRepository(
             if (announce) announceRecorded(RecordedEvent.Single(tx, SyncStatus.LOCAL))
             return Result.success(Unit)
         }
+        val txWithPhoto = maybeUploadReceiptToDrive(tx)
         val snapshot = runCatching { balanceSnapshot() }.getOrNull()
         val res = runCatching {
-            webhook.send(tx.toDto(), balances = snapshot, notify = notify)
-            dao.markSynced(tx.id)
+            webhook.send(txWithPhoto.toDto(), balances = snapshot, notify = notify)
+            dao.markSynced(txWithPhoto.id)
         }
         if (announce) {
             val sync = if (res.isSuccess) SyncStatus.SYNCED else SyncStatus.PENDING
-            announceRecorded(RecordedEvent.Single(tx, sync))
+            announceRecorded(RecordedEvent.Single(txWithPhoto, sync))
         }
         return res
     }
@@ -91,9 +127,10 @@ class TransactionRepository(
         val snapshot = runCatching { balanceSnapshot() }.getOrNull()
         for (tx in dao.getPendingSync()) {
             runCatching {
+                val txWithPhoto = maybeUploadReceiptToDrive(tx)
                 // Re-sync = catch-up, jangan kirim notif ulang (hindari notif ganda).
-                webhook.send(tx.toDto(), balances = snapshot, notify = false)
-                dao.markSynced(tx.id)
+                webhook.send(txWithPhoto.toDto(), balances = snapshot, notify = false)
+                dao.markSynced(txWithPhoto.id)
                 ok++
             }
         }
@@ -126,8 +163,12 @@ class TransactionRepository(
                 dao.upsert(dto.toEntity(synced = true))
                 inserted++
             } else if (existing.synced) {
-                // refresh data dari cloud kalau lokalnya sudah sync
-                dao.upsert(dto.toEntity(synced = true).copy(createdAt = existing.createdAt))
+                // refresh data dari cloud kalau lokalnya sudah sync (pertahankan cache foto lokal)
+                val keepLocal = existing.receiptLocalPath.takeIf { it.isNotBlank() }.orEmpty()
+                dao.upsert(
+                    dto.toEntity(synced = true, localReceiptPath = keepLocal)
+                        .copy(createdAt = existing.createdAt)
+                )
             }
             // kalau existing.synced == false → skip, biarkan versi lokal yang akan di-push
         }
@@ -151,9 +192,16 @@ class TransactionRepository(
 
     suspend fun delete(id: String) = dao.delete(id)
 
-    /** Hapus transaksi: hapus lokal + push ke cloud (jika terhubung). */
+    /** Hapus transaksi: hapus lokal + file foto lokal/Drive + push ke cloud (jika terhubung). */
     suspend fun deleteAndSync(id: String): Result<Unit> {
+        val existing = dao.findById(id)
         dao.delete(id)
+        if (existing != null) {
+            photoStore?.deleteLocal(existing.receiptLocalPath)
+            if (webhook.isConfigured && existing.receiptCloudId.isNotBlank()) {
+                runCatching { webhook.deleteReceiptPhoto(existing.receiptCloudId) }
+            }
+        }
         if (!webhook.isConfigured) {
             runCatching { onAfterDelete?.invoke(id) }
             return Result.success(Unit)
@@ -163,19 +211,27 @@ class TransactionRepository(
         return res
     }
 
-    /** Update transaksi: update lokal + push ke cloud (jika terhubung). */
+    /** Update transaksi: update lokal + unggah foto jika baru + push ke cloud (jika terhubung). */
     suspend fun updateAndSync(tx: TransactionEntity): Result<Unit> {
+        val previous = dao.findById(tx.id)
+        if (previous != null && previous.receiptLocalPath.isNotBlank() && tx.receiptLocalPath.isBlank()) {
+            photoStore?.deleteLocal(previous.receiptLocalPath)
+        }
+        if (previous != null && previous.receiptCloudId.isNotBlank() && tx.receiptCloudId.isBlank() && webhook.isConfigured) {
+            runCatching { webhook.deleteReceiptPhoto(previous.receiptCloudId) }
+        }
         val cleanTx = tx.copy(tanggal = sanitizeIsoDate(tx.tanggal, todayIso()))
         dao.upsert(cleanTx)
         if (!webhook.isConfigured) {
             runCatching { onAfterSave?.invoke(cleanTx) }
             return Result.success(Unit)
         }
+        val txWithPhoto = maybeUploadReceiptToDrive(cleanTx)
         val res = runCatching {
-            webhook.update(cleanTx.toDto())
-            dao.markSynced(cleanTx.id)
+            webhook.update(txWithPhoto.toDto())
+            dao.markSynced(txWithPhoto.id)
         }
-        runCatching { onAfterSave?.invoke(cleanTx) }
+        runCatching { onAfterSave?.invoke(txWithPhoto) }
         return res
     }
 

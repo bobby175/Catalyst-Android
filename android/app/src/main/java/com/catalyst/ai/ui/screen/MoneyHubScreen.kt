@@ -32,6 +32,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
@@ -139,6 +140,7 @@ private data class MoneySectionMeta(
 
 private val MONEY_SECTION_META = listOf(
     MoneySectionMeta("debt", "🤝", "Hutang & Piutang", "Cicilan & riwayat pembayaran"),
+    MoneySectionMeta("credit", "💳", "Kartu Kredit & PayLater", "Limit terpakai, jatuh tempo & cicilan"),
     MoneySectionMeta("vault", "🏦", "Kantong Bank & Deposito", "Sub-kantong, bunga tgl 28 & deposito"),
     MoneySectionMeta("crypto", "₿", "Pantau & Portofolio Crypto", "Harga live IDR/USD & profit"),
     MoneySectionMeta("budget", "🧮", "Budget Bulanan", "Batas belanja per kategori"),
@@ -167,7 +169,9 @@ fun MoneyHubScreen(
     onTabungGoal: (String) -> Unit,
     onOpenEnvelopes: () -> Unit = {},
     onOpenCrypto: () -> Unit = {},
-    onOpenBankVault: (String) -> Unit = {}
+    onOpenBankVault: (String) -> Unit = {},
+    onOpenCreditCards: () -> Unit = {},
+    onOpenAiFinance: () -> Unit = {}
 ) {
     val budgetVm: BudgetViewModel = viewModel(factory = BudgetViewModel.factory(app.container))
     val goalVm: GoalViewModel = viewModel(factory = GoalViewModel.factory(app.container))
@@ -176,6 +180,7 @@ fun MoneyHubScreen(
     val envelopeVm: com.catalyst.ai.ui.EnvelopeViewModel = viewModel(factory = com.catalyst.ai.ui.EnvelopeViewModel.factory(app.container))
     val cryptoVm: CryptoViewModel = viewModel(factory = CryptoViewModel.factory(app.container, app))
     val vaultVm: com.catalyst.ai.ui.BankVaultViewModel = viewModel(factory = com.catalyst.ai.ui.BankVaultViewModel.factory(app.container))
+    val creditVm: com.catalyst.ai.ui.CreditCardViewModel = viewModel(factory = com.catalyst.ai.ui.CreditCardViewModel.factory(app.container))
 
     val budgets by budgetVm.views.collectAsState()
     val budgetMonth by budgetVm.bulan.collectAsState()
@@ -192,6 +197,7 @@ fun MoneyHubScreen(
     val envelopeState by envelopeVm.uiState.collectAsState()
     val cryptoState by cryptoVm.uiState.collectAsState()
     val vaultState by vaultVm.uiState.collectAsState()
+    val creditState by creditVm.uiState.collectAsState()
     val appSettings by app.container.settingsRepository.settings.collectAsState()
     val moneyOrder = remember(appSettings.moneyOrder) { normalizeMoneyOrder(appSettings.moneyOrder) }
     val hiddenMoneySections = remember(appSettings.hiddenMoneySections) {
@@ -280,12 +286,84 @@ fun MoneyHubScreen(
             item(key = "hero") {
                 HubHero(
                     hiddenCount = hiddenMoneySections.size,
-                    onOpenLayout = { showMoneyOrderSheet = true }
+                    onOpenLayout = { showMoneyOrderSheet = true },
+                    onOpenAiFinance = onOpenAiFinance
                 )
             }
 
             visibleMoneyOrder.forEach { sectionId ->
                 when (sectionId) {
+            // ---------- 1b. Kartu Kredit & PayLater ----------
+            "credit" -> item(key = "credit-section") {
+                MoneySectionCard {
+                    WebSectionHeader(
+                        title = "💳 Kartu Kredit & PayLater",
+                        subtitle = "Limit terpakai, jadwal cetak, jatuh tempo & cicilan bulanan.",
+                        actionLabel = "Kelola",
+                        onAction = onOpenCreditCards
+                    )
+                    Spacer(Modifier.height(12.dp))
+                    if (creditState.cards.isEmpty()) {
+                        OutlinedButton(
+                            onClick = onOpenCreditCards,
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(14.dp)
+                        ) {
+                            Icon(Icons.Default.Add, null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Tambah Kartu Kredit / PayLater", fontWeight = FontWeight.SemiBold)
+                        }
+                    } else {
+                        val utilColor = when {
+                            creditState.overallUtilizationPct > 70.0 -> Rose600
+                            creditState.overallUtilizationPct > 30.0 -> Amber500
+                            else -> Emerald700
+                        }
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f))
+                                .clickable { onOpenCreditCards() }
+                                .padding(12.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(Modifier.weight(1f)) {
+                                Text(
+                                    "${creditState.cards.size} Kartu · Terpakai ${creditState.overallUtilizationPct.roundToInt()}%",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Text(
+                                    if (creditState.hideBalance) "Rp ••••••" else formatRupiah(creditState.totalUsed),
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Black,
+                                    color = utilColor
+                                )
+                                val nearest = creditState.cards.firstOrNull()
+                                if (nearest != null) {
+                                    Text(
+                                        "Tempo terdekat: ${nearest.card.name} (${nearest.daysUntilDue} hr lagi)",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                            Column(horizontalAlignment = Alignment.End) {
+                                Text("Sisa Limit", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text(
+                                    if (creditState.hideBalance) "••••" else formatRupiah(creditState.totalAvailable),
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Emerald700
+                                )
+                            }
+                        }
+                    }
+                }
+            }
             // ---------- 1. Hutang & Piutang ----------
             "debt" -> item(key = "debt-section") {
                 MoneySectionCard {
@@ -1017,7 +1095,8 @@ fun MoneyHubScreen(
 @Composable
 private fun HubHero(
     hiddenCount: Int = 0,
-    onOpenLayout: () -> Unit
+    onOpenLayout: () -> Unit,
+    onOpenAiFinance: () -> Unit = {}
 ) {
     val statusBars = WindowInsets.statusBars.asPaddingValues()
     Box(
@@ -1040,26 +1119,39 @@ private fun HubHero(
                     style = MaterialTheme.typography.headlineSmall.copy(fontSize = 22.sp),
                     fontWeight = FontWeight.ExtraBold
                 )
-                Box(contentAlignment = Alignment.TopEnd) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
                     IconButton(
-                        onClick = onOpenLayout,
+                        onClick = onOpenAiFinance,
                         modifier = Modifier.size(36.dp)
                     ) {
                         Icon(
-                            Icons.Default.Tune,
-                            contentDescription = "Filter & atur tata letak menu Money",
+                            Icons.Default.AutoAwesome,
+                            contentDescription = "AI Finance",
                             tint = Color.White,
                             modifier = Modifier.size(20.dp)
                         )
                     }
-                    if (hiddenCount > 0) {
-                        Box(
-                            modifier = Modifier
-                                .padding(top = 6.dp, end = 6.dp)
-                                .size(7.dp)
-                                .clip(CircleShape)
-                                .background(Color(0xFFFDE047))
-                        )
+                    Box(contentAlignment = Alignment.TopEnd) {
+                        IconButton(
+                            onClick = onOpenLayout,
+                            modifier = Modifier.size(36.dp)
+                        ) {
+                            Icon(
+                                Icons.Default.Tune,
+                                contentDescription = "Filter & atur tata letak menu Money",
+                                tint = Color.White,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                        if (hiddenCount > 0) {
+                            Box(
+                                modifier = Modifier
+                                    .padding(top = 6.dp, end = 6.dp)
+                                    .size(7.dp)
+                                    .clip(CircleShape)
+                                    .background(Color(0xFFFDE047))
+                            )
+                        }
                     }
                 }
             }

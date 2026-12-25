@@ -50,6 +50,8 @@ data class CloudSyncResult(
 }
 
 interface AppContainer {
+    val database: AppDatabase
+    val receiptPhotoStore: ReceiptPhotoStore
     val repository: TransactionRepository
     val budgetRepository: BudgetRepository
     val goalRepository: GoalRepository
@@ -59,6 +61,7 @@ interface AppContainer {
     val cryptoRepository: CryptoRepository
     val bankVaultRepository: BankVaultRepository
     val businessRepository: BusinessRepository
+    val creditCardRepository: CreditCardRepository
     val geminiClient: GeminiClient
     val webhookClient: WebhookClient
     val exchangeRateClient: ExchangeRateClient
@@ -120,6 +123,8 @@ class DefaultAppContainer(context: Context) : AppContainer {
         .build()
 
     private val db = AppDatabase.get(context)
+    override val database: AppDatabase get() = db
+    override val receiptPhotoStore: ReceiptPhotoStore = ReceiptPhotoStore(context)
 
     override val settingsRepository: SettingsRepository = SettingsRepository(context)
 
@@ -158,7 +163,7 @@ class DefaultAppContainer(context: Context) : AppContainer {
     )
 
     override val repository: TransactionRepository =
-        TransactionRepository(db.transactionDao(), webhookClient)
+        TransactionRepository(db.transactionDao(), webhookClient, receiptPhotoStore)
 
     override val budgetRepository: BudgetRepository =
         BudgetRepository(
@@ -229,6 +234,14 @@ class DefaultAppContainer(context: Context) : AppContainer {
             dao = db.businessDao(),
             webhook = webhookClient,
             pendingUpload = PendingIdStore(context, "business_tx")
+        )
+
+    override val creditCardRepository: CreditCardRepository =
+        CreditCardRepository(
+            dao = db.creditCardDao(),
+            webhook = webhookClient,
+            settings = settingsRepository,
+            txRepo = repository
         )
 
     override val merchantSuggester: MerchantSuggester = MerchantSuggester(db.transactionDao())
@@ -345,6 +358,7 @@ class DefaultAppContainer(context: Context) : AppContainer {
             debtRepository.clearLocal()
             cryptoRepository.clearLocal()
             bankVaultRepository.clearLocal()
+            creditCardRepository.clearLocal()
             if (includeEnvelopes) {
                 envelopeRepository.clearLocal()
             }
@@ -469,6 +483,13 @@ class DefaultAppContainer(context: Context) : AppContainer {
                     if (list != null) bankVaultRepository.applyRemoteDeposits(list) else 0
                 }
             }
+            val creditCardDef = async {
+                runCatching {
+                    val apiVer = dash?.apiVersion ?: 0
+                    creditCardRepository.applyRemote(dash?.creditCards, dash?.creditInstallments, apiVer)
+                    (dash?.creditCards?.size ?: 0) + (dash?.creditInstallments?.size ?: 0)
+                }
+            }
             val businessDef = async {
                 runCatching {
                     if (!currentSettings.isBusinessCloudConfigured) {
@@ -551,6 +572,7 @@ class DefaultAppContainer(context: Context) : AppContainer {
             val cryptoCount = cryptoDef.await().getOrDefault(0)
             val pocketCount = pocketDef.await().getOrDefault(0)
             val depositCount = depositDef.await().getOrDefault(0)
+            creditCardDef.await()
             val businessCount = businessDef.await().getOrDefault(0)
             streakDef.await()
             val (envCount, giftCount) = envDef.await().orRecordError(envLabel) ?: (0 to 0)
@@ -667,6 +689,8 @@ class DefaultAppContainer(context: Context) : AppContainer {
         val bankPockets = db.bankVaultDao().getAllPockets()
         val bankDeposits = db.bankVaultDao().getAllDeposits()
         val businessTxs = db.businessDao().getAll()
+        val creditCards = db.creditCardDao().getAllCards()
+        val creditInstallments = db.creditCardDao().getAllInstallments()
         val useCustomEnv = currentSettings.hasCustomEnvelopeBackend
         val useCustomBiz = currentSettings.hasCustomBusinessBackend
 
@@ -686,6 +710,8 @@ class DefaultAppContainer(context: Context) : AppContainer {
                     bankPockets = bankPockets.map { it.toDto() },
                     bankDeposits = bankDeposits.map { it.toDto() },
                     businessTransactions = if (useCustomBiz) emptyList() else businessTxs.map { it.toDto() },
+                    creditCards = creditCards.map { it.toDto() },
+                    creditInstallments = creditInstallments.map { it.toDto() },
                     noSpendCheckIns = currentSettings.noSpendCheckIns,
                     accountPrefs = settingsRepository.currentAccountPrefsDto()
                 )
@@ -912,15 +938,18 @@ class DefaultAppContainer(context: Context) : AppContainer {
         val localDirty = settingsRepository.isAccountPrefsDirty()
         val localAt = settingsRepository.accountPrefsUpdatedAt()
         val alreadySynced = settingsRepository.isAccountPrefsSyncedForUrl(webhookUrl)
-        val curMoneyOrder = normalizeMoneyOrder(settingsRepository.get().moneyOrder)
-        val curMoneyHidden = normalizeHiddenMoneySections(settingsRepository.get().hiddenMoneySections)
-        val curCustomCats = settingsRepository.get().customCategories
+        val curSettings = settingsRepository.get()
+        val curMoneyOrder = normalizeMoneyOrder(curSettings.moneyOrder)
+        val curMoneyHidden = normalizeHiddenMoneySections(curSettings.hiddenMoneySections)
+        val curCustomCats = curSettings.customCategories
+        val curCustomBlocks = normalizeCustomBlockRules(curSettings.customBlockRules)
         val cloudEmpty = cloud.updatedAt <= 0L &&
             cloud.accountOrder.isEmpty() &&
             cloud.addedAccounts.isEmpty() &&
             cloud.moneyOrder.isEmpty() &&
             cloud.hiddenMoneySections.isEmpty() &&
-            cloud.customCategories.isEmpty()
+            cloud.customCategories.isEmpty() &&
+            cloud.customBlockRules.isEmpty()
         val localHasCustomMoneyOrderNotOnCloud = apiVersion >= 9 &&
             cloud.moneyOrder.isEmpty() &&
             curMoneyOrder != DEFAULT_MONEY_ORDER
@@ -930,12 +959,16 @@ class DefaultAppContainer(context: Context) : AppContainer {
         val localHasCustomCatsNotOnCloud = apiVersion >= 13 &&
             cloud.customCategories.isEmpty() &&
             curCustomCats.isNotEmpty()
+        val localHasCustomBlocksNotOnCloud = apiVersion >= 14 &&
+            cloud.customBlockRules.isEmpty() &&
+            curCustomBlocks.isNotEmpty()
 
         val shouldPushLocal = localDirty ||
             (cloudEmpty && !alreadySynced) ||
             localHasCustomMoneyOrderNotOnCloud ||
             localHasHiddenMoneyNotOnCloud ||
             localHasCustomCatsNotOnCloud ||
+            localHasCustomBlocksNotOnCloud ||
             (localAt > cloud.updatedAt && localAt > 0L)
 
         if (shouldPushLocal) {
@@ -944,7 +977,7 @@ class DefaultAppContainer(context: Context) : AppContainer {
                 runCatching {
                     webhookClient.syncAccountPrefs(
                         dto,
-                        force = localDirty || localHasCustomMoneyOrderNotOnCloud || localHasHiddenMoneyNotOnCloud || localHasCustomCatsNotOnCloud
+                        force = localDirty || localHasCustomMoneyOrderNotOnCloud || localHasHiddenMoneyNotOnCloud || localHasCustomCatsNotOnCloud || localHasCustomBlocksNotOnCloud
                     )
                 }
                     .onSuccess { resp ->
@@ -955,7 +988,10 @@ class DefaultAppContainer(context: Context) : AppContainer {
                         val catsPersisted = resp.apiVersion >= 13 ||
                             saved.customCategories.isNotEmpty() ||
                             curCustomCats.isEmpty()
-                        if (moneyPersisted && catsPersisted) {
+                        val blocksPersisted = resp.apiVersion >= 14 ||
+                            saved.customBlockRules.isNotEmpty() ||
+                            curCustomBlocks.isEmpty()
+                        if (moneyPersisted && catsPersisted && blocksPersisted) {
                             settingsRepository.markAccountPrefsSynced(saved.updatedAt, webhookUrl)
                         }
                     }
@@ -967,7 +1003,8 @@ class DefaultAppContainer(context: Context) : AppContainer {
             cloud.addedAccounts.isNotEmpty() ||
             cloud.moneyOrder.isNotEmpty() ||
             cloud.hiddenMoneySections.isNotEmpty() ||
-            cloud.customCategories.isNotEmpty()
+            cloud.customCategories.isNotEmpty() ||
+            cloud.customBlockRules.isNotEmpty()
         ) {
             settingsRepository.applyRemoteAccountPrefs(
                 remote = cloud,
@@ -992,6 +1029,8 @@ class DefaultAppContainer(context: Context) : AppContainer {
         debtRepository.clearLocal()
         cryptoRepository.clearLocal()
         bankVaultRepository.clearLocal()
+        creditCardRepository.clearLocal()
+        receiptPhotoStore.clearAllLocal()
         runCatching { db.notificationLogDao().deleteAll() }
         runCatching { db.screenCaptureDao().deleteAll() }
         if (includeReception) {
@@ -1058,7 +1097,10 @@ class DefaultAppContainer(context: Context) : AppContainer {
                     val catsPersisted = resp.apiVersion >= 13 ||
                         saved.customCategories.isNotEmpty() ||
                         cur.customCategories.isEmpty()
-                    if (moneyPersisted && catsPersisted) {
+                    val blocksPersisted = resp.apiVersion >= 14 ||
+                        saved.customBlockRules.isNotEmpty() ||
+                        cur.customBlockRules.isEmpty()
+                    if (moneyPersisted && catsPersisted && blocksPersisted) {
                         settingsRepository.markAccountPrefsSynced(saved.updatedAt, cur.webhookUrl)
                     }
                 }

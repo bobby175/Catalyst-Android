@@ -125,6 +125,8 @@ object Routes {
     fun bankVault(bank: String = "") = "bank-vault?bank=${android.net.Uri.encode(bank)}"
     const val Business = "business?openAdd={openAdd}"
     fun business(openAdd: Boolean = false) = "business?openAdd=$openAdd"
+    const val AiFinance = "ai-finance"
+    const val CreditCards = "credit-cards"
 }
 
 private data class TabItem(
@@ -230,7 +232,25 @@ fun AppNavGraph(initialRoute: String = Routes.Main) {
                 onOpenBackendSettings = { nav.navigate(Routes.BackendSettings) },
                 onOpenEnvelopes = { nav.navigate(Routes.Envelopes) },
                 onOpenCrypto = { nav.navigate(Routes.Crypto) },
-                onOpenBankVault = { bank -> nav.navigate(Routes.bankVault(bank)) }
+                onOpenBankVault = { bank -> nav.navigate(Routes.bankVault(bank)) },
+                onOpenAiFinance = { nav.navigate(Routes.AiFinance) },
+                onOpenCreditCards = { nav.navigate(Routes.CreditCards) }
+            )
+        }
+        composable(Routes.AiFinance) {
+            val vm: AiFinanceViewModel = viewModel(factory = AiFinanceViewModel.factory(app.container))
+            com.catalyst.ai.ui.screen.AiFinanceScreen(
+                vm = vm,
+                onBack = { nav.popBackStack() }
+            )
+        }
+        composable(Routes.CreditCards) {
+            val vm: CreditCardViewModel = viewModel(factory = CreditCardViewModel.factory(app.container))
+            com.catalyst.ai.ui.screen.CreditCardScreen(
+                vm = vm,
+                onBack = { nav.popBackStack() },
+                onAddTransactionForCard = { akun -> nav.navigate(Routes.add(akun = akun)) },
+                onOpenHistoryForCard = { akun -> nav.navigate(Routes.history(akun = akun)) }
             )
         }
         composable(Routes.BackendSettings) {
@@ -482,7 +502,9 @@ private fun MainTabsScreen(
     onOpenBackendSettings: () -> Unit,
     onOpenEnvelopes: () -> Unit,
     onOpenCrypto: () -> Unit,
-    onOpenBankVault: (String) -> Unit
+    onOpenBankVault: (String) -> Unit,
+    onOpenAiFinance: () -> Unit,
+    onOpenCreditCards: () -> Unit
 ) {
     val appSettings by app.container.settingsRepository.settings.collectAsState()
     val isBusinessMode = appSettings.businessModeEnabled
@@ -615,7 +637,11 @@ private fun MainTabsScreen(
                 }
                 1 -> {
                     val vm: StatsViewModel = viewModel(factory = StatsViewModel.factory(app.container))
-                    StatsScreen(vm = vm, onTabungGoal = onTabungGoal)
+                    StatsScreen(
+                        vm = vm,
+                        onTabungGoal = onTabungGoal,
+                        onOpenAiFinance = onOpenAiFinance
+                    )
                 }
                 2 -> {
                     com.catalyst.ai.ui.screen.MoneyHubScreen(
@@ -631,7 +657,9 @@ private fun MainTabsScreen(
                         onTabungGoal = onTabungGoal,
                         onOpenEnvelopes = onOpenEnvelopes,
                         onOpenCrypto = onOpenCrypto,
-                        onOpenBankVault = onOpenBankVault
+                        onOpenBankVault = onOpenBankVault,
+                        onOpenCreditCards = onOpenCreditCards,
+                        onOpenAiFinance = onOpenAiFinance
                     )
                 }
                 3 -> {

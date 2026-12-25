@@ -745,6 +745,74 @@ class GeminiClient(
         }
     }
 
+    /**
+     * Asisten AI Finance Coach: menjawab pertanyaan keuangan pengguna berdasarkan ringkasan
+     * data aktual (aset, arus kas, budget, goal, kantong, kartu kredit, hutang, crypto).
+     */
+    suspend fun askFinanceCoach(
+        financialContext: String,
+        history: List<Pair<String, String>>,
+        question: String
+    ): String = withContext(Dispatchers.IO) {
+        val apiKey = settings.get().geminiKey.trim()
+        require(apiKey.isNotBlank()) { "Gemini API Key belum diatur di Pengaturan." }
+
+        val systemInstruction = """
+            Kamu adalah Catalyst AI Finance, penasihat keuangan pribadi yang jujur, ringkas, praktis, dan memakai bahasa Indonesia yang natural.
+            Aturan WAJIB:
+            1. Gunakan HANYA angka dari DATA KEUANGAN PENGGUNA di bawah. Jangan mengarang transaksi atau angka yang tidak ada.
+            2. Jawab terstruktur, langsung ke inti (pakai poin singkat + nominal Rp yang rapi), maksimal ~180 kata kecuali pengguna meminta simulasi detail.
+            3. Berikan 1–2 saran konkret yang bisa langsung dilakukan minggu ini.
+            4. Jika data untuk pertanyaan tertentu kosong, katakan jujur dan sarankan data apa yang perlu dicatat.
+
+            $financialContext
+        """.trimIndent()
+
+        val recentHistory = history.takeLast(6).joinToString("\n") { (role, msg) ->
+            "${if (role == "user") "Pengguna" else "Catalyst AI"}: ${msg.take(400)}"
+        }
+        val fullPrompt = buildString {
+            appendLine(systemInstruction)
+            if (recentHistory.isNotBlank()) {
+                appendLine()
+                appendLine("=== RIWAYAT PERCAKAPAN SEBELUMNYA ===")
+                appendLine(recentHistory)
+            }
+            appendLine()
+            appendLine("=== PERTANYAAN PENGGUNA SAAT INI ===")
+            appendLine(question.trim())
+        }
+
+        val request = GeminiRequest(
+            contents = listOf(GeminiContent(parts = listOf(GeminiPart(text = fullPrompt)))),
+            generationConfig = GenerationConfig(
+                temperature = 0.35f,
+                maxOutputTokens = 700,
+                thinkingConfig = ThinkingConfig(thinkingBudget = 0)
+            )
+        )
+        val url = "https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent?key=$apiKey"
+        val body = json.encodeToString(request).toRequestBody("application/json".toMediaType())
+        val req = Request.Builder().url(url).post(body).build()
+        http.newCall(req).execute().use { resp ->
+            val text = resp.body?.string().orEmpty()
+            if (!resp.isSuccessful) {
+                throw IOException(friendlyGeminiError(resp.code, text))
+            }
+            val root = json.parseToJsonElement(text).jsonObject
+            val reply = root["candidates"]?.jsonArray
+                ?.firstOrNull()?.jsonObject
+                ?.get("content")?.jsonObject
+                ?.get("parts")?.jsonArray
+                ?.firstOrNull()?.jsonObject
+                ?.get("text")?.jsonPrimitive?.content
+                ?.trim()
+                .orEmpty()
+            if (reply.isBlank()) throw IOException("Respons Gemini kosong.")
+            reply
+        }
+    }
+
     companion object {
         private val NULLISH_TEXT = setOf("null", "undefined", "n/a", "none", "nan")
         private val STRICT_ISO_DATE = Regex("""^\d{4}-\d{2}-\d{2}$""")

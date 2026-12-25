@@ -1,6 +1,7 @@
 package com.catalyst.ai.service
 
 import com.catalyst.ai.data.AppContainer
+import com.catalyst.ai.data.CustomBlockRuleDto
 import com.catalyst.ai.data.ScreenCaptureEntity
 import com.catalyst.ai.data.TransactionEntity
 import com.catalyst.ai.data.TransactionType
@@ -596,6 +597,61 @@ object MacroDroidParser {
             else -> appPackage.ifBlank { "Bukti" }
         }
     }
+
+    /**
+     * Cek apakah notifikasi cocok dengan salah satu aturan blokir mandiri pengguna.
+     * Mencocokkan `pattern` (case-insensitive substring) pada title/text, dan jika `appFilter`
+     * diisi, membatasi hanya pada aplikasi / dompet yang cocok.
+     */
+    fun matchesCustomBlockRule(
+        payload: MacroDroidNotificationPayload,
+        rules: List<CustomBlockRuleDto>
+    ): CustomBlockRuleDto? {
+        if (rules.isEmpty()) return null
+        val haystack = "${payload.title} ${payload.text}".trim().lowercase()
+        if (haystack.isBlank()) return null
+        val resolvedWallet = resolveWallet(
+            appPackage = payload.appPackage,
+            appName = payload.appName,
+            text = haystack,
+            explicitAccount = payload.explicitAccount
+        )
+        val appScope = listOf(payload.appName, payload.appPackage, payload.explicitAccount, resolvedWallet)
+            .filter { it.isNotBlank() }
+            .joinToString(" ")
+            .lowercase()
+
+        return rules.firstOrNull { rule ->
+            val pat = rule.pattern.trim().lowercase()
+            if (pat.length < 2) return@firstOrNull false
+            val appFilter = rule.appFilter.trim().lowercase()
+            val appMatches = appFilter.isBlank() || appScope.contains(appFilter)
+            appMatches && haystack.contains(pat)
+        }
+    }
+
+    /**
+     * Sarankan frasa blokir bersih dari teks notifikasi (buang nominal Rp / angka dinamis agar
+     * pola yang diblokir tetap efektif meski nominal promonya berubah).
+     */
+    fun suggestBlockPattern(rawText: String, merchant: String = "", deskripsi: String = ""): String {
+        val candidate = listOf(deskripsi, rawText, merchant)
+            .map { it.trim() }
+            .firstOrNull { it.length >= 4 }
+            .orEmpty()
+        val cleaned = candidate
+            .replace(Regex("""(?i)rp\.?\s*[\d.,]+(?:\s*(?:rb|ribu|jt|juta|k))?"""), " ")
+            .replace(Regex("""\b\d{4,}\b"""), " ")
+            .replace(Regex("""[|•]+"""), " ")
+            .replace(Regex("""\s+"""), " ")
+            .trim()
+        val words = cleaned.split(" ").filter { it.length >= 2 }
+        return when {
+            words.size >= 4 -> words.take(4).joinToString(" ").take(60)
+            words.isNotEmpty() -> words.joinToString(" ").take(60)
+            else -> candidate.take(40)
+        }
+    }
 }
 
 object MacroDroidProcessor {
@@ -610,6 +666,12 @@ object MacroDroidProcessor {
     ): MacroDroidProcessResult {
         var syncTx: TransactionEntity? = null
         val result = processMutex.withLock {
+            val customRules = container.settingsRepository.get().customBlockRules
+            MacroDroidParser.matchesCustomBlockRule(payload, customRules)?.let { matched ->
+                return@withLock MacroDroidProcessResult.Ignored(
+                    "Diblokir oleh filter mandiri: \"${matched.pattern}\""
+                )
+            }
             if (MacroDroidParser.isIgnoredNotification(payload.title, payload.text, payload.channel)) {
                 return@withLock MacroDroidProcessResult.Ignored("Notifikasi iklan / promo / info / OTP diabaikan.")
             }

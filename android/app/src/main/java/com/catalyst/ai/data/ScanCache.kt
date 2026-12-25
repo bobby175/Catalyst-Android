@@ -14,6 +14,8 @@ object ScanCache {
         bytes = b
     }
 
+    fun peek(): ByteArray? = bytes
+
     fun take(): ByteArray? {
         val b = bytes
         bytes = null

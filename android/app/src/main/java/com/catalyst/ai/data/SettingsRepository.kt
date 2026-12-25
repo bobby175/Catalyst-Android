@@ -26,6 +26,7 @@ val DEFAULT_STATS_SECTIONS: List<String> = listOf(
 
 val DEFAULT_MONEY_ORDER: List<String> = listOf(
     "debt",
+    "credit",
     "vault",
     "crypto",
     "budget",
@@ -100,7 +101,8 @@ data class AppSettings(
     val statsPreferences: StatsPreferences = StatsPreferences(),
     val moneyOrder: List<String> = DEFAULT_MONEY_ORDER,
     val hiddenMoneySections: List<String> = emptyList(),
-    val customCategories: List<CustomCategoryDto> = emptyList()
+    val customCategories: List<CustomCategoryDto> = emptyList(),
+    val customBlockRules: List<CustomBlockRuleDto> = emptyList()
 ) {
     val isConfigured: Boolean get() = webhookUrl.isNotBlank() && webhookSecret.isNotBlank()
     val hasCustomEnvelopeBackend: Boolean
@@ -349,7 +351,8 @@ class SettingsRepository(context: Context) {
             statsPreferences = loadStatsPreferences(),
             moneyOrder = loadMoneyOrder(),
             hiddenMoneySections = loadHiddenMoneySections(),
-            customCategories = customCats
+            customCategories = customCats,
+            customBlockRules = loadCustomBlockRules()
         )
     }
 
@@ -379,6 +382,7 @@ class SettingsRepository(context: Context) {
         val normalizedHiddenMoney = normalizeHiddenMoneySections(restored.hiddenMoneySections)
         val normalizedCustomCats = com.catalyst.ai.ui.normalizeCustomCategories(restored.customCategories)
         com.catalyst.ai.ui.CustomCategoryRegistry.update(normalizedCustomCats)
+        val normalizedCustomBlocks = normalizeCustomBlockRules(restored.customBlockRules)
         val cleanBizUrl = restored.businessWebhookUrl.trim().replace(Regex("\\s"), "")
         val cleanBizSecret = restored.businessWebhookSecret.trim()
         val normalizedAdded = dedupAccountNames(restored.addedAccounts)
@@ -431,6 +435,7 @@ class SettingsRepository(context: Context) {
             .putString(KEY_MONEY_ORDER, normalizedMoneyOrder.joinToString("|"))
             .putString(KEY_MONEY_HIDDEN, normalizedHiddenMoney.joinToString("|"))
             .putString(KEY_CUSTOM_CATEGORIES, statsJson.encodeToString(normalizedCustomCats))
+            .putString(KEY_CUSTOM_BLOCK_RULES, statsJson.encodeToString(normalizedCustomBlocks))
             .apply()
         _settings.value = load()
         backendChanged = false
@@ -583,6 +588,47 @@ class SettingsRepository(context: Context) {
         onDisplayPrefChanged?.invoke()
     }
 
+    fun addCustomBlockRule(pattern: String, appFilter: String = ""): CustomBlockRuleDto? {
+        val cleanPat = pattern.trim().replace(Regex("""\s+"""), " ").take(120)
+        if (cleanPat.length < 2) return null
+        val cleanApp = appFilter.trim().take(60)
+        val candidate = CustomBlockRuleDto(
+            id = java.util.UUID.randomUUID().toString(),
+            pattern = cleanPat,
+            appFilter = cleanApp,
+            createdAt = System.currentTimeMillis()
+        )
+        val cur = _settings.value.customBlockRules
+        val normalized = normalizeCustomBlockRules(listOf(candidate) + cur)
+        val now = System.currentTimeMillis()
+        prefs.edit()
+            .putString(KEY_CUSTOM_BLOCK_RULES, statsJson.encodeToString(normalized))
+            .putLong(KEY_ACCOUNT_PREFS_AT, now)
+            .putBoolean(KEY_ACCOUNT_PREFS_DIRTY, true)
+            .apply()
+        _settings.value = _settings.value.copy(customBlockRules = normalized)
+        onAccountPrefsChanged?.invoke()
+        return normalized.firstOrNull {
+            it.pattern.equals(cleanPat, ignoreCase = true) && it.appFilter.equals(cleanApp, ignoreCase = true)
+        } ?: candidate
+    }
+
+    fun removeCustomBlockRule(id: String) {
+        val target = id.trim()
+        if (target.isBlank()) return
+        val normalized = normalizeCustomBlockRules(
+            _settings.value.customBlockRules.filterNot { it.id == target }
+        )
+        val now = System.currentTimeMillis()
+        prefs.edit()
+            .putString(KEY_CUSTOM_BLOCK_RULES, statsJson.encodeToString(normalized))
+            .putLong(KEY_ACCOUNT_PREFS_AT, now)
+            .putBoolean(KEY_ACCOUNT_PREFS_DIRTY, true)
+            .apply()
+        _settings.value = _settings.value.copy(customBlockRules = normalized)
+        onAccountPrefsChanged?.invoke()
+    }
+
     fun currentAccountPrefsDto(): AccountPrefsDto {
         val cur = _settings.value
         val at = prefs.getLong(KEY_ACCOUNT_PREFS_AT, 0L).takeIf { it > 0L } ?: System.currentTimeMillis()
@@ -593,6 +639,7 @@ class SettingsRepository(context: Context) {
             moneyOrder = normalizeMoneyOrder(cur.moneyOrder),
             hiddenMoneySections = normalizeHiddenMoneySections(cur.hiddenMoneySections),
             customCategories = com.catalyst.ai.ui.normalizeCustomCategories(cur.customCategories),
+            customBlockRules = normalizeCustomBlockRules(cur.customBlockRules),
             updatedAt = at
         )
     }
@@ -610,7 +657,7 @@ class SettingsRepository(context: Context) {
             .apply()
     }
 
-    fun applyRemoteAccountPrefs(remote: AccountPrefsDto, syncedUrl: String? = null, apiVersion: Int = 13) {
+    fun applyRemoteAccountPrefs(remote: AccountPrefsDto, syncedUrl: String? = null, apiVersion: Int = 14) {
         val cur = _settings.value
         val nextAdded = if (remote.addedAccounts.isNotEmpty() || remote.accountOrder.isNotEmpty()) {
             dedupAccountNames(remote.addedAccounts)
@@ -635,6 +682,11 @@ class SettingsRepository(context: Context) {
         } else {
             cur.customCategories
         }
+        val nextCustomBlocks = if (apiVersion >= 14 || remote.customBlockRules.isNotEmpty()) {
+            normalizeCustomBlockRules(remote.customBlockRules)
+        } else {
+            cur.customBlockRules
+        }
         updateCustomAccountGroups(nextGroups)
         com.catalyst.ai.ui.CustomCategoryRegistry.update(nextCustomCats)
         val ed = prefs.edit()
@@ -644,6 +696,7 @@ class SettingsRepository(context: Context) {
             .putString(KEY_MONEY_ORDER, nextMoneyOrder.joinToString("|"))
             .putString(KEY_MONEY_HIDDEN, nextHiddenMoney.joinToString("|"))
             .putString(KEY_CUSTOM_CATEGORIES, statsJson.encodeToString(nextCustomCats))
+            .putString(KEY_CUSTOM_BLOCK_RULES, statsJson.encodeToString(nextCustomBlocks))
             .putBoolean(KEY_ACCOUNT_PREFS_DIRTY, false)
         if (remote.updatedAt > 0L) ed.putLong(KEY_ACCOUNT_PREFS_AT, remote.updatedAt)
         if (!syncedUrl.isNullOrBlank()) ed.putString(KEY_ACCOUNT_PREFS_SYNCED_URL, syncedUrl.trim())
@@ -654,7 +707,8 @@ class SettingsRepository(context: Context) {
             customAccountGroups = nextGroups,
             moneyOrder = nextMoneyOrder,
             hiddenMoneySections = nextHiddenMoney,
-            customCategories = nextCustomCats
+            customCategories = nextCustomCats,
+            customBlockRules = nextCustomBlocks
         )
         onDisplayPrefChanged?.invoke()
     }
@@ -909,6 +963,14 @@ class SettingsRepository(context: Context) {
         }.getOrDefault(emptyList())
     }
 
+    private fun loadCustomBlockRules(): List<CustomBlockRuleDto> {
+        val raw = prefs.getString(KEY_CUSTOM_BLOCK_RULES, null).orEmpty()
+        if (raw.isBlank()) return emptyList()
+        return runCatching {
+            normalizeCustomBlockRules(statsJson.decodeFromString<List<CustomBlockRuleDto>>(raw))
+        }.getOrDefault(emptyList())
+    }
+
     companion object {
         private val statsJson = Json { ignoreUnknownKeys = true; encodeDefaults = true }
         private const val KEY_STATS_PREFS = "stats_preferences"
@@ -933,6 +995,7 @@ class SettingsRepository(context: Context) {
         private const val KEY_ADDED_ACCOUNTS = "added_accounts"
         private const val KEY_CUSTOM_ACCOUNT_GROUPS = "custom_account_groups"
         private const val KEY_CUSTOM_CATEGORIES = "custom_categories_v1"
+        private const val KEY_CUSTOM_BLOCK_RULES = "custom_block_rules_v1"
         private const val KEY_USE_LOCAL_DB = "use_local_database"
         private const val KEY_SHOW_BACKEND = "show_backend_in_settings"
         private const val KEY_RECEPTION_MODE = "reception_mode_enabled"

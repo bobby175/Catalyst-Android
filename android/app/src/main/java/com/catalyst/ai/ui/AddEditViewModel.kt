@@ -1,10 +1,14 @@
 package com.catalyst.ai.ui
 
+import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.catalyst.ai.data.AppContainer
+import com.catalyst.ai.data.CreditCardRepository
 import com.catalyst.ai.data.ReceiptParseResult
+import com.catalyst.ai.data.ReceiptPhotoStore
+import com.catalyst.ai.data.SettingsRepository
 import com.catalyst.ai.data.TransactionEntity
 import com.catalyst.ai.data.TransactionRepository
 import com.catalyst.ai.data.TransactionType
@@ -23,6 +27,9 @@ class AddEditViewModel(
     private val telegram: com.catalyst.ai.network.TelegramClient,
     private val suggester: com.catalyst.ai.data.MerchantSuggester,
     private val exchangeRateClient: com.catalyst.ai.network.ExchangeRateClient,
+    private val photoStore: ReceiptPhotoStore,
+    private val settingsRepo: SettingsRepository,
+    private val creditCardRepo: CreditCardRepository,
     private val source: String,
     prefill: String,
     private val editId: String?,
@@ -56,12 +63,24 @@ class AddEditViewModel(
         val originalCreatedAt: Long = System.currentTimeMillis(),
         val originalJumlah: Double = 0.0,
         val originalTipe: TransactionType = TransactionType.PENGELUARAN,
-        val originalAkun: String = ""
+        val originalAkun: String = "",
+        val draftTxId: String = java.util.UUID.randomUUID().toString(),
+        val receiptLocalPath: String = "",
+        val receiptCloudId: String = "",
+        val receiptLoading: Boolean = false,
+        val isCloudPhotoMode: Boolean = false
     )
 
     private val json = Json { ignoreUnknownKeys = true }
 
-    private val _state = MutableStateFlow(FormState(isEdit = editId != null, originalId = editId))
+    private val _state = MutableStateFlow(
+        FormState(
+            isEdit = editId != null,
+            originalId = editId,
+            draftTxId = editId ?: java.util.UUID.randomUUID().toString(),
+            isCloudPhotoMode = settingsRepo.get().isConfigured && !settingsRepo.get().useLocalDatabase
+        )
+    )
     val state: StateFlow<FormState> = _state
 
     /** Saldo per akun (real-time), untuk menampilkan sisa saldo & validasi pengeluaran. */
@@ -95,8 +114,19 @@ class AddEditViewModel(
                         originalCreatedAt = existing.createdAt,
                         originalJumlah = existing.jumlah,
                         originalTipe = TransactionType.fromDisplay(existing.tipe),
-                        originalAkun = existing.akun.ifBlank { "Tunai" }
+                        originalAkun = existing.akun.ifBlank { "Tunai" },
+                        draftTxId = existing.id,
+                        receiptLocalPath = existing.receiptLocalPath,
+                        receiptCloudId = existing.receiptCloudId
                     )
+                    if (existing.receiptLocalPath.isBlank() && existing.receiptCloudId.isNotBlank()) {
+                        _state.value = _state.value.copy(receiptLoading = true)
+                        val cached = repo.ensureReceiptPhotoLocal(existing)
+                        _state.value = _state.value.copy(
+                            receiptLocalPath = cached.orEmpty(),
+                            receiptLoading = false
+                        )
+                    }
                 }
             }
         } else if (prefill.isNotBlank()) {
@@ -110,6 +140,17 @@ class AddEditViewModel(
                         jumlahText = if (r.total > 0) r.total.toLong().toString() else ""
                     )
                 }
+            if (source == "scan") {
+                val scannedBytes = com.catalyst.ai.data.ScanCache.peek()
+                if (scannedBytes != null) {
+                    viewModelScope.launch {
+                        val savedPath = photoStore.saveCompressedBytes(scannedBytes, _state.value.draftTxId)
+                        if (!savedPath.isNullOrBlank()) {
+                            _state.value = _state.value.copy(receiptLocalPath = savedPath)
+                        }
+                    }
+                }
+            }
         } else if (!initialAkun.isNullOrBlank()) {
             val matched = canonicalAccountName(initialAkun).ifBlank { initialAkun }
             _state.value = _state.value.copy(akun = matched)
@@ -140,6 +181,37 @@ class AddEditViewModel(
     /** Dipanggil saat user secara eksplisit pilih kategori dari row chip. */
     fun setKategori(kategori: String) {
         _state.value = _state.value.copy(kategori = kategori, kategoriUserEdited = true)
+    }
+
+    fun attachReceiptFromUri(uri: Uri) {
+        val txId = _state.value.draftTxId
+        _state.value = _state.value.copy(receiptLoading = true, error = null)
+        viewModelScope.launch {
+            val path = photoStore.saveFromUri(uri, txId)
+            if (path != null) {
+                _state.value = _state.value.copy(
+                    receiptLocalPath = path,
+                    receiptCloudId = "", // foto baru akan diunggah ke Drive saat simpan jika Cloud mode aktif
+                    receiptLoading = false
+                )
+            } else {
+                _state.value = _state.value.copy(
+                    receiptLoading = false,
+                    error = "Gagal memproses foto struk. Coba pilih gambar lain."
+                )
+            }
+        }
+    }
+
+    fun removeReceiptPhoto() {
+        val prevLocal = _state.value.receiptLocalPath
+        if (!_state.value.isEdit && prevLocal.isNotBlank()) {
+            photoStore.deleteLocal(prevLocal)
+        }
+        _state.value = _state.value.copy(
+            receiptLocalPath = "",
+            receiptCloudId = ""
+        )
     }
 
     fun setCurrency(currency: Currency) {
@@ -207,55 +279,67 @@ class AddEditViewModel(
             return
         }
 
-        // Validasi saldo: pengeluaran tidak boleh melebihi saldo akun.
-        if (s.tipe == TransactionType.PENGELUARAN) {
-            val current = balances.value.firstOrNull { it.akun.equals(s.akun, true) }?.saldo ?: 0.0
-            // Saat edit, transaksi lama sudah mengurangi saldo; kembalikan dulu agar adil.
-            val available = if (s.isEdit) current + originalExpenseAmount(s) else current
-            if (available <= 0.0) {
-                _state.value = s.copy(error = "Saldo ${s.akun} kosong, tidak bisa menambah pengeluaran.")
-                return
-            }
-            if (jumlah > available) {
-                _state.value = s.copy(
-                    error = "Saldo ${s.akun} tidak cukup. Sisa: " +
-                        "Rp " + "%,d".format(available.toLong()).replace(",", ".")
-                )
-                return
-            }
-        }
-
-        val tx = TransactionEntity(
-            id = s.originalId ?: java.util.UUID.randomUUID().toString(),
-            tanggal = s.tanggal,
-            jam = s.jam.ifBlank { nowHHmm() },
-            tipe = s.tipe.display,
-            kategori = s.kategori.ifBlank { "Lainnya" },
-            akun = s.akun.ifBlank { "Tunai" },
-            merchant = s.merchant.trim(),
-            deskripsi = s.deskripsi.trim(),
-            jumlah = jumlah,
-            sumber = source,
-            createdAt = s.originalCreatedAt
-        )
         _state.value = s.copy(saving = true, error = null)
         viewModelScope.launch {
-            // Untuk scan: jangan kirim notif teks dari server — cukup foto struk (1x) dgn caption lengkap.
+            // Cek apakah akun yang dipakai adalah Kartu Kredit / PayLater terdaftar (boleh saldo minus sesuai limit)
+            val creditCards = runCatching { creditCardRepo.getAllCards() }.getOrDefault(emptyList())
+            val isCreditAccount = s.akun.equals("Kartu Kredit", true) ||
+                s.akun.contains("kredivo", true) ||
+                s.akun.contains("paylater", true) ||
+                creditCards.any { it.active && it.effectiveAccount.equals(s.akun, true) }
+
+            if (s.tipe == TransactionType.PENGELUARAN && !isCreditAccount) {
+                val current = balances.value.firstOrNull { it.akun.equals(s.akun, true) }?.saldo ?: 0.0
+                val available = if (s.isEdit) current + originalExpenseAmount(s) else current
+                if (available <= 0.0) {
+                    _state.value = _state.value.copy(saving = false, error = "Saldo ${s.akun} kosong, tidak bisa menambah pengeluaran.")
+                    return@launch
+                }
+                if (jumlah > available) {
+                    _state.value = _state.value.copy(
+                        saving = false,
+                        error = "Saldo ${s.akun} tidak cukup. Sisa: " +
+                            "Rp " + "%,d".format(available.toLong()).replace(",", ".")
+                    )
+                    return@launch
+                }
+            }
+
+            val txId = s.originalId ?: s.draftTxId
             val isNewScan = !s.isEdit && source == "scan"
+            val scanPhotoBytes = if (isNewScan) com.catalyst.ai.data.ScanCache.take() else null
+            val finalLocalPhoto = s.receiptLocalPath.ifBlank {
+                if (scanPhotoBytes != null) photoStore.saveCompressedBytes(scanPhotoBytes, txId).orEmpty() else ""
+            }
+
+            val tx = TransactionEntity(
+                id = txId,
+                tanggal = s.tanggal,
+                jam = s.jam.ifBlank { nowHHmm() },
+                tipe = s.tipe.display,
+                kategori = s.kategori.ifBlank { "Lainnya" },
+                akun = s.akun.ifBlank { "Tunai" },
+                merchant = s.merchant.trim(),
+                deskripsi = s.deskripsi.trim(),
+                jumlah = jumlah,
+                sumber = source,
+                createdAt = s.originalCreatedAt,
+                receiptLocalPath = finalLocalPhoto,
+                receiptCloudId = s.receiptCloudId
+            )
+
+            // Untuk scan: jangan kirim notif teks dari server — cukup foto struk (1x) dgn caption lengkap.
             val result = when {
                 s.isEdit -> repo.updateAndSync(tx)
                 isNewScan -> repo.saveAndSync(tx, notify = false)
                 else -> repo.saveAndSync(tx)
             }
 
-            // Forward foto struk hanya kalau ini scan baru (bukan edit)
-            if (isNewScan) {
-                val photo = com.catalyst.ai.data.ScanCache.take()
-                if (photo != null) {
-                    val snapshot = runCatching { repo.balanceSnapshot() }.getOrNull()
-                    val caption = buildPhotoCaption(tx, snapshot)
-                    runCatching { telegram.sendPhoto(photo, caption) }
-                }
+            // Forward foto struk ke Telegram hanya kalau ini scan baru (bukan edit)
+            if (isNewScan && scanPhotoBytes != null) {
+                val snapshot = runCatching { repo.balanceSnapshot() }.getOrNull()
+                val caption = buildPhotoCaption(tx, snapshot)
+                runCatching { telegram.sendPhoto(scanPhotoBytes, caption) }
             }
 
             _state.value = _state.value.copy(
@@ -336,6 +420,9 @@ class AddEditViewModel(
                         container.telegramClient,
                         container.merchantSuggester,
                         container.exchangeRateClient,
+                        container.receiptPhotoStore,
+                        container.settingsRepository,
+                        container.creditCardRepository,
                         source,
                         prefill,
                         editId,

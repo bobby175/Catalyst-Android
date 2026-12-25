@@ -1,7 +1,11 @@
 package com.catalyst.ai.ui.screen
 
+import android.graphics.Bitmap
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -38,12 +42,23 @@ import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Storefront
+import androidx.compose.material.icons.filled.AccountBalanceWallet
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.CloudDone
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Image
+import androidx.compose.material.icons.filled.PhoneAndroid
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Storefront
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CenterAlignedTopAppBar
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -67,7 +82,12 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.VisualTransformation
@@ -306,6 +326,15 @@ fun AddEditScreen(
                     minLines = 2
                 )
             }
+
+            ReceiptAttachmentSection(
+                localPath = state.receiptLocalPath,
+                cloudId = state.receiptCloudId,
+                loading = state.receiptLoading,
+                isCloudMode = state.isCloudPhotoMode,
+                onPickUri = vm::attachReceiptFromUri,
+                onRemove = vm::removeReceiptPhoto
+            )
 
             state.error?.let {
                 StatusCard(message = it, isError = true)
@@ -1083,5 +1112,192 @@ private fun StatusCard(message: String, isError: Boolean) {
             color = fg,
             style = MaterialTheme.typography.bodySmall
         )
+    }
+}
+
+
+@Composable
+private fun ReceiptAttachmentSection(
+    localPath: String,
+    cloudId: String,
+    loading: Boolean,
+    isCloudMode: Boolean,
+    onPickUri: (android.net.Uri) -> Unit,
+    onRemove: () -> Unit
+) {
+    val ctx = LocalContext.current
+    val container = (ctx.applicationContext as? com.catalyst.ai.CatalystApp)?.container
+    var bitmap by remember(localPath) { mutableStateOf<Bitmap?>(null) }
+    var showFull by remember { mutableStateOf(false) }
+
+    val picker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.GetContent()
+    ) { uri ->
+        if (uri != null) onPickUri(uri)
+    }
+
+    LaunchedEffect(localPath) {
+        bitmap = if (localPath.isNotBlank() && container != null) {
+            container.receiptPhotoStore.decodeBitmap(localPath, 960)
+        } else {
+            null
+        }
+    }
+
+    val storageHint = when {
+        cloudId.isNotBlank() -> "Google Drive"
+        isCloudMode -> "Akan diunggah ke Google Drive"
+        else -> "Tersimpan lokal di HP"
+    }
+
+    SoftFormSection(
+        title = "Foto Struk / Bukti (Opsional)",
+        trailing = {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Icon(
+                    if (isCloudMode || cloudId.isNotBlank()) Icons.Filled.CloudDone else Icons.Filled.PhoneAndroid,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(13.dp)
+                )
+                Text(
+                    storageHint,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+    ) {
+        when {
+            loading -> {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 12.dp),
+                    horizontalArrangement = Arrangement.Center,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    CircularProgressIndicator(strokeWidth = 2.dp, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text("Memproses foto struk...", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+            bitmap != null -> {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(160.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .clickable { showFull = true }
+                ) {
+                    Image(
+                        bitmap = bitmap!!.asImageBitmap(),
+                        contentDescription = "Lampiran foto struk",
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                    Row(
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Surface(
+                            shape = CircleShape,
+                            color = Color.Black.copy(alpha = 0.58f),
+                            onClick = { picker.launch("image/*") }
+                        ) {
+                            Icon(
+                                Icons.Filled.Image,
+                                contentDescription = "Ganti foto",
+                                tint = Color.White,
+                                modifier = Modifier
+                                    .padding(7.dp)
+                                    .size(16.dp)
+                            )
+                        }
+                        Surface(
+                            shape = CircleShape,
+                            color = Color.Black.copy(alpha = 0.58f),
+                            onClick = onRemove
+                        ) {
+                            Icon(
+                                Icons.Filled.Close,
+                                contentDescription = "Hapus foto",
+                                tint = Color.White,
+                                modifier = Modifier
+                                    .padding(7.dp)
+                                    .size(16.dp)
+                            )
+                        }
+                    }
+                }
+            }
+            else -> {
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.42f),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
+                    onClick = { picker.launch("image/*") }
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Icon(Icons.Filled.Image, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text("Lampirkan Foto Struk / Bukti", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+                            Text(
+                                if (isCloudMode) "Otomatis terkompresi & tersimpan di Google Drive (folder Catalyst Struk)"
+                                else "Otomatis terkompresi & tersimpan lokal di perangkat ini",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if (showFull && bitmap != null) {
+        Dialog(
+            onDismissRequest = { showFull = false },
+            properties = DialogProperties(usePlatformDefaultWidth = false)
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = 0.92f))
+                    .clickable { showFull = false },
+                contentAlignment = Alignment.Center
+            ) {
+                Image(
+                    bitmap = bitmap!!.asImageBitmap(),
+                    contentDescription = "Foto struk penuh",
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(16.dp)
+                )
+                IconButton(
+                    onClick = { showFull = false },
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(16.dp)
+                        .clip(CircleShape)
+                        .background(Color.White.copy(alpha = 0.18f))
+                ) {
+                    Icon(Icons.Filled.Close, contentDescription = "Tutup", tint = Color.White)
+                }
+            }
+        }
     }
 }

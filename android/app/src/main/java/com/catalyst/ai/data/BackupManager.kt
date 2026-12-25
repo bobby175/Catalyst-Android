@@ -33,7 +33,9 @@ data class AppBackup(
     val cryptoAssets: List<CryptoAssetEntity> = emptyList(),
     val bankPockets: List<BankPocketEntity> = emptyList(),
     val bankDeposits: List<BankDepositEntity> = emptyList(),
-    val businessTransactions: List<BusinessTransactionEntity> = emptyList()
+    val businessTransactions: List<BusinessTransactionEntity> = emptyList(),
+    val creditCards: List<CreditCardEntity> = emptyList(),
+    val creditInstallments: List<CreditInstallmentEntity> = emptyList()
 )
 
 class BackupManager(
@@ -62,7 +64,9 @@ class BackupManager(
             cryptoAssets = database.cryptoDao().getAll(),
             bankPockets = database.bankVaultDao().getAllPockets(),
             bankDeposits = database.bankVaultDao().getAllDeposits(),
-            businessTransactions = database.businessDao().getAll()
+            businessTransactions = database.businessDao().getAll(),
+            creditCards = database.creditCardDao().getAllCards(),
+            creditInstallments = database.creditCardDao().getAllInstallments()
         )
         return json.encodeToString(backup)
     }
@@ -142,6 +146,8 @@ class BackupManager(
             database.bankVaultDao().deleteAllPockets()
             database.bankVaultDao().deleteAllDeposits()
             database.businessDao().deleteAll()
+            database.creditCardDao().clearInstallments()
+            database.creditCardDao().clearCards()
 
             backup.transactions.forEach { database.transactionDao().upsert(it) }
             backup.budgets.forEach { database.budgetDao().upsert(it) }
@@ -156,6 +162,8 @@ class BackupManager(
             backup.bankPockets.forEach { database.bankVaultDao().upsertPocket(it) }
             backup.bankDeposits.forEach { database.bankVaultDao().upsertDeposit(it) }
             backup.businessTransactions.forEach { database.businessDao().upsert(it) }
+            backup.creditCards.forEach { database.creditCardDao().upsertCard(it) }
+            backup.creditInstallments.forEach { database.creditCardDao().upsertInstallment(it) }
         }
         settings.restore(backup.settings)
     }

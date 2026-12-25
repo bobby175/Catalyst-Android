@@ -29,7 +29,9 @@ data class TransactionEntity(
     val sumber: String,
     val akun: String = "Tunai",
     val synced: Boolean = false,
-    val createdAt: Long = System.currentTimeMillis()
+    val createdAt: Long = System.currentTimeMillis(),
+    val receiptLocalPath: String = "",
+    val receiptCloudId: String = ""
 )
 
 @Serializable
@@ -43,7 +45,8 @@ data class TransactionDto(
     val deskripsi: String = "",
     val jumlah: Double = 0.0,
     val sumber: String = "",
-    val akun: String = "Tunai"
+    val akun: String = "Tunai",
+    val receiptCloudId: String = ""
 )
 
 fun TransactionEntity.toDto() = TransactionDto(
@@ -56,10 +59,11 @@ fun TransactionEntity.toDto() = TransactionDto(
     deskripsi = deskripsi,
     jumlah = jumlah,
     sumber = sumber,
-    akun = akun
+    akun = akun,
+    receiptCloudId = receiptCloudId
 )
 
-fun TransactionDto.toEntity(synced: Boolean = false) = TransactionEntity(
+fun TransactionDto.toEntity(synced: Boolean = false, localReceiptPath: String = "") = TransactionEntity(
     id = id,
     tanggal = com.catalyst.ai.util.sanitizeIsoDate(tanggal, com.catalyst.ai.util.todayIso()),
     jam = jam,
@@ -70,7 +74,9 @@ fun TransactionDto.toEntity(synced: Boolean = false) = TransactionEntity(
     jumlah = jumlah,
     sumber = sumber,
     akun = akun.ifBlank { "Tunai" },
-    synced = synced
+    synced = synced,
+    receiptLocalPath = localReceiptPath,
+    receiptCloudId = receiptCloudId.trim()
 )
 
 @Serializable
@@ -728,6 +734,8 @@ data class DashboardDataResponse(
     val bankPockets: List<BankPocketDto>? = null,
     val bankDeposits: List<BankDepositDto>? = null,
     val businessTransactions: List<BusinessTransactionDto>? = null,
+    val creditCards: List<CreditCardDto>? = null,
+    val creditInstallments: List<CreditInstallmentDto>? = null,
     val noSpendCheckIns: List<String>? = null,
     val accountPrefs: AccountPrefsDto? = null,
     val error: String? = null
@@ -996,6 +1004,8 @@ data class PushAllDataRequest(
     val bankPockets: List<BankPocketDto> = emptyList(),
     val bankDeposits: List<BankDepositDto> = emptyList(),
     val businessTransactions: List<BusinessTransactionDto> = emptyList(),
+    val creditCards: List<CreditCardDto> = emptyList(),
+    val creditInstallments: List<CreditInstallmentDto> = emptyList(),
     val noSpendCheckIns: List<String> = emptyList(),
     val accountPrefs: AccountPrefsDto? = null
 )
@@ -1014,6 +1024,8 @@ data class PushAllCounts(
     val bankPockets: Int = 0,
     val bankDeposits: Int = 0,
     val businessTransactions: Int = 0,
+    val creditCards: Int = 0,
+    val creditInstallments: Int = 0,
     val noSpendCheckIns: Int = 0
 )
 
@@ -1063,6 +1075,33 @@ data class CustomCategoryDto(
 )
 
 @Serializable
+data class CustomBlockRuleDto(
+    val id: String = "",
+    val pattern: String = "",
+    val appFilter: String = "",
+    val createdAt: Long = 0L
+)
+
+fun normalizeCustomBlockRules(raw: List<CustomBlockRuleDto>): List<CustomBlockRuleDto> {
+    val map = LinkedHashMap<String, CustomBlockRuleDto>()
+    raw.forEachIndexed { idx, item ->
+        val cleanPat = item.pattern.trim().replace(Regex("""\s+"""), " ").take(120)
+        if (cleanPat.length < 2) return@forEachIndexed
+        val cleanApp = item.appFilter.trim().take(60)
+        val key = "${cleanPat.lowercase()}||${cleanApp.lowercase()}"
+        if (key !in map && map.size < 120) {
+            map[key] = CustomBlockRuleDto(
+                id = item.id.trim().take(64).ifBlank { "blk_${idx + 1}_${item.createdAt.takeIf { it > 0L } ?: System.currentTimeMillis()}" },
+                pattern = cleanPat,
+                appFilter = cleanApp,
+                createdAt = item.createdAt.takeIf { it > 0L } ?: System.currentTimeMillis()
+            )
+        }
+    }
+    return map.values.toList()
+}
+
+@Serializable
 data class AccountPrefsDto(
     val accountOrder: List<String> = emptyList(),
     val addedAccounts: List<String> = emptyList(),
@@ -1070,6 +1109,7 @@ data class AccountPrefsDto(
     val moneyOrder: List<String> = emptyList(),
     val hiddenMoneySections: List<String> = emptyList(),
     val customCategories: List<CustomCategoryDto> = emptyList(),
+    val customBlockRules: List<CustomBlockRuleDto> = emptyList(),
     val updatedAt: Long = 0L
 )
 
@@ -1184,4 +1224,172 @@ data class BusinessListResponse(
     val apiVersion: Int = 0,
     val businessTransactions: List<BusinessTransactionDto> = emptyList(),
     val error: String? = null
+)
+
+// ---------- Kartu Kredit & PayLater cloud sync (API v14) ----------
+
+@Serializable
+data class CreditCardDto(
+    val id: String = "",
+    val name: String = "",
+    val issuer: String = "",
+    val cardType: String = CreditCardEntity.TYPE_CREDIT_CARD,
+    val lastFour: String = "",
+    val creditLimit: Double = 0.0,
+    val billingDay: Int = 15,
+    val dueDay: Int = 5,
+    val linkedAccount: String = "",
+    val accentHex: String = "#1E3A8A",
+    val active: Boolean = true
+)
+
+fun CreditCardEntity.toDto() = CreditCardDto(
+    id = id,
+    name = name,
+    issuer = issuer,
+    cardType = cardType,
+    lastFour = lastFour,
+    creditLimit = creditLimit,
+    billingDay = billingDay,
+    dueDay = dueDay,
+    linkedAccount = effectiveAccount,
+    accentHex = accentHex,
+    active = active
+)
+
+fun CreditCardDto.toEntity() = CreditCardEntity(
+    id = id.trim(),
+    name = name.trim().take(60),
+    issuer = issuer.trim().take(40),
+    cardType = cardType.trim().uppercase().ifBlank { CreditCardEntity.TYPE_CREDIT_CARD },
+    lastFour = lastFour.filter(Char::isDigit).takeLast(4),
+    creditLimit = creditLimit.coerceAtLeast(0.0),
+    billingDay = billingDay.coerceIn(1, 28),
+    dueDay = dueDay.coerceIn(1, 28),
+    linkedAccount = linkedAccount.trim().ifBlank { name.trim().ifBlank { "Kartu Kredit" } },
+    accentHex = accentHex.trim().ifBlank { "#1E3A8A" },
+    active = active
+)
+
+@Serializable
+data class CreditCardSyncRequest(
+    val secret: String,
+    val action: String = "creditCardUpsert",
+    val creditCard: CreditCardDto
+)
+
+@Serializable
+data class CreditCardDeleteRequest(
+    val secret: String,
+    val action: String = "creditCardDelete",
+    val id: String
+)
+
+@Serializable
+data class CreditInstallmentDto(
+    val id: String = "",
+    val cardId: String = "",
+    val title: String = "",
+    val totalAmount: Double = 0.0,
+    val tenorMonths: Int = 3,
+    val paidMonths: Int = 0,
+    val monthlyAmount: Double = 0.0,
+    val interestRateMonthly: Double = 0.0,
+    val startDate: String = "",
+    val catatan: String = "",
+    val active: Boolean = true
+)
+
+fun CreditInstallmentEntity.toDto() = CreditInstallmentDto(
+    id = id,
+    cardId = cardId,
+    title = title,
+    totalAmount = totalAmount,
+    tenorMonths = safeTenor,
+    paidMonths = safePaid,
+    monthlyAmount = effectiveMonthly,
+    interestRateMonthly = interestRateMonthly,
+    startDate = startDate,
+    catatan = catatan,
+    active = active
+)
+
+fun CreditInstallmentDto.toEntity(): CreditInstallmentEntity {
+    val safeTenor = tenorMonths.coerceIn(1, 120)
+    val safePaid = paidMonths.coerceIn(0, safeTenor)
+    val safeTotal = totalAmount.coerceAtLeast(0.0)
+    val safeMonthly = if (monthlyAmount > 0.0) monthlyAmount else (safeTotal / safeTenor)
+    return CreditInstallmentEntity(
+        id = id.trim(),
+        cardId = cardId.trim(),
+        title = title.trim().take(80),
+        totalAmount = safeTotal,
+        tenorMonths = safeTenor,
+        paidMonths = safePaid,
+        monthlyAmount = safeMonthly,
+        interestRateMonthly = interestRateMonthly.coerceAtLeast(0.0),
+        startDate = com.catalyst.ai.util.normalizeIsoDate(startDate).ifBlank { com.catalyst.ai.util.todayIso() },
+        catatan = catatan.trim().take(160),
+        active = active
+    )
+}
+
+@Serializable
+data class CreditInstallmentSyncRequest(
+    val secret: String,
+    val action: String = "creditInstallmentUpsert",
+    val creditInstallment: CreditInstallmentDto
+)
+
+@Serializable
+data class CreditInstallmentDeleteRequest(
+    val secret: String,
+    val action: String = "creditInstallmentDelete",
+    val id: String
+)
+
+// ---------- Google Drive Receipt Photo sync (API v14) ----------
+
+@Serializable
+data class UploadReceiptPhotoRequest(
+    val secret: String,
+    val action: String = "uploadReceiptPhoto",
+    val txId: String,
+    val fileName: String,
+    val mimeType: String = "image/jpeg",
+    val base64: String
+)
+
+@Serializable
+data class UploadReceiptPhotoResponse(
+    val ok: Boolean,
+    val apiVersion: Int = 0,
+    val fileId: String = "",
+    val fileName: String = "",
+    val sizeBytes: Long = 0L,
+    val error: String? = null
+)
+
+@Serializable
+data class GetReceiptPhotoRequest(
+    val secret: String,
+    val action: String = "getReceiptPhoto",
+    val fileId: String
+)
+
+@Serializable
+data class GetReceiptPhotoResponse(
+    val ok: Boolean,
+    val apiVersion: Int = 0,
+    val fileId: String = "",
+    val mimeType: String = "image/jpeg",
+    val base64: String = "",
+    val error: String? = null
+)
+
+@Serializable
+data class DeleteReceiptPhotoRequest(
+    val secret: String,
+    val action: String = "deleteReceiptPhoto",
+    val fileId: String
 )
