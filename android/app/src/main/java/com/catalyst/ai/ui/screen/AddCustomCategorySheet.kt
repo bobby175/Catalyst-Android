@@ -93,6 +93,30 @@ private val CATEGORY_PALETTES = listOf(
  * - Jika kategori dengan nama sama sudah tersimpan di Cloud/lokal, langsung memakai ikon cache-nya tanpa generate ulang.
  * - Jika baru, Gemini AI menghasilkan logo vektor 24×24 (SVG path) + warna harmonis, lalu disimpan permanen ke Cloud `accountPrefs`.
  */
+internal fun normalizeCustomCategoryNameInput(raw: String): String =
+    raw.trim().replace(Regex("""\s+"""), " ").take(32)
+
+/**
+ * Menentukan DTO final saat pengguna menekan "Simpan & Pakai".
+ * Dijamin WYSIWYG: tidak pernah memanggil AI ulang di belakang layar,
+ * sehingga logo yang tersimpan 100% identik dengan yang tampil di preview.
+ */
+internal fun resolveCustomCategoryToSave(
+    cleanName: String,
+    draft: CustomCategoryDto?,
+    existingCloud: CustomCategoryDto?,
+    previewDto: CustomCategoryDto
+): CustomCategoryDto {
+    val chosen = draft ?: existingCloud ?: previewDto
+    return chosen.copy(name = cleanName)
+}
+
+/**
+ * BottomSheet untuk menambahkan / mengelola kategori transaksi custom.
+ * Saat pengguna menekan "Generate Logo AI", Gemini AI membuatkan vector SVG path + palet warna,
+ * lalu logo tersebut dikunci di preview dan langsung disimpan persis apa adanya ke Cloud
+ * (tanpa generate ulang saat tombol Simpan ditekan).
+ */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AddCustomCategorySheet(
@@ -113,7 +137,7 @@ fun AddCustomCategorySheet(
     var generatedByAi by remember { mutableStateOf(false) }
     var errorMsg by remember { mutableStateOf<String?>(null) }
 
-    val cleanName = nameInput.trim().replace(Regex("""\s+"""), " ")
+    val cleanName = normalizeCustomCategoryNameInput(nameInput)
     val existingCloud = remember(cleanName, customCats) {
         if (cleanName.isBlank()) null
         else customCats.firstOrNull { it.name.equals(cleanName, ignoreCase = true) }
@@ -124,7 +148,7 @@ fun AddCustomCategorySheet(
 
     val previewDto = remember(draft, existingCloud, cleanName) {
         when {
-            draft != null && draft!!.name.equals(cleanName, ignoreCase = true) -> draft!!
+            draft != null -> draft!!.copy(name = cleanName.ifBlank { draft!!.name })
             existingCloud != null -> existingCloud
             cleanName.isNotBlank() -> generateCategoryIconLocally(cleanName)
             else -> CustomCategoryDto(
@@ -300,12 +324,18 @@ fun AddCustomCategorySheet(
 
             OutlinedTextField(
                 value = nameInput,
-                onValueChange = {
-                    nameInput = it.take(32)
+                onValueChange = { next ->
+                    nameInput = next.take(32)
                     errorMsg = null
-                    if (draft != null && !draft!!.name.equals(it.trim(), ignoreCase = true)) {
+                    val nextClean = normalizeCustomCategoryNameInput(next)
+                    if (nextClean.isBlank()) {
                         draft = null
+                        generatedByAi = false
                         statusNote = null
+                    } else if (draft != null) {
+                        // Pertahankan logo hasil generate AI / pilihan warna yang sudah dikunci;
+                        // hanya perbarui namanya agar tidak ter-reset & tidak generate ulang saat disimpan.
+                        draft = draft!!.copy(name = nextClean)
                     }
                 },
                 label = { Text("Nama Kategori") },
@@ -400,26 +430,21 @@ fun AddCustomCategorySheet(
                             onDismiss()
                             return@Button
                         }
-                        if (draft != null && draft!!.name.equals(cleanName, ignoreCase = true)) {
-                            val saved = container.settingsRepository.upsertCustomCategory(draft!!)
-                            onCategorySelected(saved?.name ?: cleanName)
-                            onDismiss()
-                        } else if (existingCloud != null) {
+                        if (existingCloud != null && draft == null) {
                             onCategorySelected(existingCloud.name)
                             onDismiss()
-                        } else {
-                            // Otomatis generate dengan AI dulu lalu simpan ke Cloud & pilih
-                            scope.launch {
-                                generating = true
-                                val (generated, _) = runCatching {
-                                    container.geminiClient.generateCategoryIcon(cleanName)
-                                }.getOrElse { generateCategoryIconLocally(cleanName) to false }
-                                generating = false
-                                val saved = container.settingsRepository.upsertCustomCategory(generated)
-                                onCategorySelected(saved?.name ?: cleanName)
-                                onDismiss()
-                            }
+                            return@Button
                         }
+                        // Simpan PERSIS logo yang sedang tampil di preview — JANGAN pernah generate AI ulang saat simpan.
+                        val toSave = resolveCustomCategoryToSave(
+                            cleanName = cleanName,
+                            draft = draft,
+                            existingCloud = existingCloud,
+                            previewDto = previewDto
+                        )
+                        val saved = container.settingsRepository.upsertCustomCategory(toSave)
+                        onCategorySelected(saved?.name ?: cleanName)
+                        onDismiss()
                     },
                     enabled = !generating && cleanName.isNotBlank(),
                     modifier = Modifier.weight(1f),

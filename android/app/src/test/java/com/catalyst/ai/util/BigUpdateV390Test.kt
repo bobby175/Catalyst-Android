@@ -6,6 +6,7 @@ import com.catalyst.ai.data.CreditCardEntity
 import com.catalyst.ai.data.CreditInstallmentEntity
 import com.catalyst.ai.data.CryptoAssetEntity
 import com.catalyst.ai.data.CustomBlockRuleDto
+import com.catalyst.ai.data.CustomCategoryDto
 import com.catalyst.ai.data.DashboardDataResponse
 import com.catalyst.ai.data.DebtEntity
 import com.catalyst.ai.data.DebtType
@@ -15,6 +16,8 @@ import com.catalyst.ai.data.normalizeCustomBlockRules
 import com.catalyst.ai.network.AppVersionComparator
 import com.catalyst.ai.service.MacroDroidNotificationPayload
 import com.catalyst.ai.service.MacroDroidParser
+import com.catalyst.ai.ui.screen.normalizeCustomCategoryNameInput
+import com.catalyst.ai.ui.screen.resolveCustomCategoryToSave
 import kotlinx.serialization.json.Json
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -301,7 +304,42 @@ class BigUpdateV390Test {
         assertTrue(driveResp.ok)
         assertEquals("drive_abc123", driveResp.fileId)
 
-        // Update comparator confirms 25 / 3.8.6 -> 26 / 3.9.0 triggers update
-        assertTrue(AppVersionComparator.isUpdateAvailable(25, "3.8.6", 26, "3.9.0"))
+        // Update comparator confirms 26 / 3.9.0 -> 27 / 3.9.1 triggers update
+        assertTrue(AppVersionComparator.isUpdateAvailable(26, "3.9.0", 27, "3.9.1"))
+    }
+
+    @Test
+    fun `resolveCustomCategoryToSave preserves exact first AI-generated logo without regenerating`() {
+        val aiDraft = CustomCategoryDto(
+            name = "Kopi",
+            svgPath = "M4 6h12v7a5 5 0 0 1-5 5H9a5 5 0 0 1-5-5V6z",
+            iconKey = "coffee",
+            emoji = "☕",
+            tintHex = "#9A3412",
+            bgHex = "#FFEDD5"
+        )
+        val localPreview = CustomCategoryDto(
+            name = "Kopi Susu",
+            svgPath = "",
+            iconKey = "category",
+            emoji = "🏷️",
+            tintHex = "#7C3AED",
+            bgHex = "#EDE9FE"
+        )
+        val clean = normalizeCustomCategoryNameInput("  Kopi   Susu  ")
+        assertEquals("Kopi Susu", clean)
+
+        val saved = resolveCustomCategoryToSave(
+            cleanName = clean,
+            draft = aiDraft,
+            existingCloud = null,
+            previewDto = localPreview
+        )
+        assertEquals("Kopi Susu", saved.name)
+        assertEquals(aiDraft.svgPath, saved.svgPath)
+        assertEquals(aiDraft.iconKey, saved.iconKey)
+        assertEquals(aiDraft.tintHex, saved.tintHex)
+        assertEquals(aiDraft.bgHex, saved.bgHex)
+        assertEquals(aiDraft.emoji, saved.emoji)
     }
 }
