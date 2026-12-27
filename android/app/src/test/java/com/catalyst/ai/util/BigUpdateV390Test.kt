@@ -14,6 +14,8 @@ import com.catalyst.ai.data.TransactionEntity
 import com.catalyst.ai.data.UploadReceiptPhotoResponse
 import com.catalyst.ai.data.normalizeCustomBlockRules
 import com.catalyst.ai.network.AppVersionComparator
+import com.catalyst.ai.network.GeminiApiKeyValidator
+import com.catalyst.ai.network.GeminiKeyValidationResult
 import com.catalyst.ai.service.MacroDroidNotificationPayload
 import com.catalyst.ai.service.MacroDroidParser
 import com.catalyst.ai.ui.screen.FloatingBubblePhysics
@@ -306,8 +308,32 @@ class BigUpdateV390Test {
         assertTrue(driveResp.ok)
         assertEquals("drive_abc123", driveResp.fileId)
 
-        // Update comparator confirms 28 / 3.9.2 -> 29 / 3.9.3 triggers update
-        assertTrue(AppVersionComparator.isUpdateAvailable(28, "3.9.2", 29, "3.9.3"))
+        // Update comparator confirms 29 / 3.9.3 -> 30 / 3.9.4 triggers update
+        assertTrue(AppVersionComparator.isUpdateAvailable(29, "3.9.3", 30, "3.9.4"))
+    }
+
+    @Test
+    fun `GeminiApiKeyValidator rejects malformed keys and classifies leaked, invalid, and quota errors accurately`() {
+        // Valid 39-char synthetic format (not a real key)
+        val okKey = "AIza" + "AbCdEf0123456789_-AbCdEf01234567890"
+        assertTrue(GeminiApiKeyValidator.validateFormat(okKey) is GeminiKeyValidationResult.Valid)
+
+        // Rejected formats: empty, wrong prefix, placeholder, whitespace inside, too short
+        assertTrue(GeminiApiKeyValidator.validateFormat("") is GeminiKeyValidationResult.Invalid)
+        assertTrue(GeminiApiKeyValidator.validateFormat("sk-123456789012345678901234567890123456") is GeminiKeyValidationResult.Invalid)
+        assertTrue(GeminiApiKeyValidator.validateFormat("AIzaSy...") is GeminiKeyValidationResult.Invalid)
+        assertTrue(GeminiApiKeyValidator.validateFormat("AIza1234567890 1234567890123456789012345") is GeminiKeyValidationResult.Invalid)
+        assertTrue(GeminiApiKeyValidator.validateFormat("AIzaShort123") is GeminiKeyValidationResult.Invalid)
+
+        // HTTP error classifications
+        val leaked = GeminiApiKeyValidator.classifyHttpError(403, """{"error":{"message":"Your API key was reported as leaked."}}""")
+        assertTrue(leaked.message.lowercase().contains("bocor"))
+
+        val invalid = GeminiApiKeyValidator.classifyHttpError(400, """{"error":{"status":"INVALID_ARGUMENT","message":"API key not valid."}}""")
+        assertTrue(invalid.message.lowercase().contains("tidak valid"))
+
+        val quota = GeminiApiKeyValidator.classifyHttpError(429, """{"error":{"status":"RESOURCE_EXHAUSTED"}}""")
+        assertTrue(quota.message.lowercase().contains("kuota"))
     }
 
     @Test

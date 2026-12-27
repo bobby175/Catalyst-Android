@@ -76,7 +76,10 @@ class SettingsViewModel(
         val showInitialBalanceSheet: Boolean = false,
         val initialBalanceSaving: Boolean = false,
         val saved: Boolean = false,
-        val geminiSaved: Boolean = false
+        val geminiSaved: Boolean = false,
+        val geminiValidating: Boolean = false,
+        val geminiResult: String? = null,
+        val geminiError: Boolean = false
     ) {
         val isBackendConfigured: Boolean
             get() = webhookUrl.isNotBlank() && webhookSecret.isNotBlank()
@@ -478,9 +481,51 @@ class SettingsViewModel(
 
     fun saveGeminiKey() {
         val s = _state.value
+        if (s.geminiValidating) return
+        val clean = s.geminiKey.trim()
         val current = repo.get()
-        repo.save(current.copy(geminiKey = s.geminiKey))
-        _state.value = s.copy(geminiSaved = true)
+        if (clean.isEmpty()) {
+            repo.save(current.copy(geminiKey = ""))
+            _state.value = s.copy(
+                geminiKey = "",
+                geminiSaved = false,
+                geminiValidating = false,
+                geminiResult = "Gemini API Key dihapus.",
+                geminiError = false
+            )
+            return
+        }
+        _state.value = s.copy(
+            geminiKey = clean,
+            geminiValidating = true,
+            geminiSaved = false,
+            geminiResult = null,
+            geminiError = false
+        )
+        viewModelScope.launch {
+            val res = container.geminiClient.validateApiKey(clean)
+            when (res) {
+                is com.catalyst.ai.network.GeminiKeyValidationResult.Valid -> {
+                    val latest = repo.get()
+                    repo.save(latest.copy(geminiKey = clean))
+                    _state.value = _state.value.copy(
+                        geminiKey = clean,
+                        geminiValidating = false,
+                        geminiSaved = true,
+                        geminiResult = res.message,
+                        geminiError = false
+                    )
+                }
+                is com.catalyst.ai.network.GeminiKeyValidationResult.Invalid -> {
+                    _state.value = _state.value.copy(
+                        geminiValidating = false,
+                        geminiSaved = false,
+                        geminiResult = res.message,
+                        geminiError = true
+                    )
+                }
+            }
+        }
     }
 
     fun save() {
@@ -488,7 +533,7 @@ class SettingsViewModel(
         val s = _state.value
         repo.save(
             AppSettings(
-                geminiKey = s.geminiKey,
+                geminiKey = repo.get().geminiKey,
                 webhookUrl = s.webhookUrl,
                 webhookSecret = s.webhookSecret,
                 telegramToken = s.telegramToken,

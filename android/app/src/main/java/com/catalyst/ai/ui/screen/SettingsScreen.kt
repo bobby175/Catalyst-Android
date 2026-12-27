@@ -289,8 +289,20 @@ fun SettingsScreen(
                             CompactGeminiForm(
                                 key = state.geminiKey,
                                 saved = state.geminiSaved,
+                                validating = state.geminiValidating,
+                                resultMessage = state.geminiResult,
+                                isError = state.geminiError,
                                 clipboard = clipboard,
-                                onChange = { v -> vm.update { it.copy(geminiKey = v) } },
+                                onChange = { v ->
+                                    vm.update {
+                                        it.copy(
+                                            geminiKey = v,
+                                            geminiSaved = false,
+                                            geminiResult = null,
+                                            geminiError = false
+                                        )
+                                    }
+                                },
                                 onSave = vm::saveGeminiKey
                             )
                         }
@@ -444,8 +456,20 @@ fun SettingsScreen(
                             CompactGeminiForm(
                                 key = state.geminiKey,
                                 saved = state.geminiSaved,
+                                validating = state.geminiValidating,
+                                resultMessage = state.geminiResult,
+                                isError = state.geminiError,
                                 clipboard = clipboard,
-                                onChange = { v -> vm.update { it.copy(geminiKey = v) } },
+                                onChange = { v ->
+                                    vm.update {
+                                        it.copy(
+                                            geminiKey = v,
+                                            geminiSaved = false,
+                                            geminiResult = null,
+                                            geminiError = false
+                                        )
+                                    }
+                                },
                                 onSave = vm::saveGeminiKey
                             )
                         }
@@ -1375,6 +1399,9 @@ private fun ExpandableSettingsRow(
 private fun CompactGeminiForm(
     key: String,
     saved: Boolean,
+    validating: Boolean = false,
+    resultMessage: String? = null,
+    isError: Boolean = false,
     clipboard: ClipboardManager,
     onChange: (String) -> Unit,
     onSave: () -> Unit
@@ -1390,23 +1417,34 @@ private fun CompactGeminiForm(
     )
     Spacer(Modifier.height(4.dp))
     Text(
-        "Gratis di aistudio.google.com/apikey",
+        "Gratis di aistudio.google.com/apikey · Diverifikasi otomatis sebelum disimpan",
         style = MaterialTheme.typography.labelSmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant
     )
     Spacer(Modifier.height(10.dp))
     OutlinedButton(
         onClick = onSave,
+        enabled = !validating,
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(12.dp)
     ) {
-        Icon(Icons.Default.Save, null, modifier = Modifier.size(17.dp))
-        Spacer(Modifier.width(8.dp))
-        Text("Simpan Gemini Key")
+        if (validating) {
+            CircularProgressIndicator(
+                modifier = Modifier.size(16.dp),
+                strokeWidth = 2.dp
+            )
+            Spacer(Modifier.width(8.dp))
+            Text("Memverifikasi API Key...")
+        } else {
+            Icon(Icons.Default.Save, null, modifier = Modifier.size(17.dp))
+            Spacer(Modifier.width(8.dp))
+            Text(if (key.isBlank()) "Hapus Gemini Key" else "Verifikasi & Simpan")
+        }
     }
-    if (saved) {
+    val displayMsg = resultMessage ?: if (saved) "API Key Gemini valid & tersimpan ✓" else null
+    if (!displayMsg.isNullOrBlank()) {
         Spacer(Modifier.height(8.dp))
-        StatusRow(message = "Gemini API Key tersimpan", isError = false)
+        StatusRow(message = displayMsg, isError = isError)
     }
 }
 

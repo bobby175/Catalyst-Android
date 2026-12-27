@@ -246,8 +246,15 @@ private fun Gate() {
                             }
                         }
                     },
-                    onVerifyCloud = { rawUrl, rawSecret, _ ->
+                    onVerifyCloud = { rawUrl, rawSecret, rawGeminiKey ->
                         runCatching {
+                            val cleanGemini = rawGeminiKey.trim()
+                            if (cleanGemini.isNotEmpty()) {
+                                when (val gk = container.geminiClient.validateApiKey(cleanGemini)) {
+                                    is com.catalyst.ai.network.GeminiKeyValidationResult.Invalid -> error(gk.message)
+                                    is com.catalyst.ai.network.GeminiKeyValidationResult.Valid -> Unit
+                                }
+                            }
                             val cleanUrl = rawUrl.trim()
                                 .replace(Regex("\\s"), "")
                                 .replace(Regex("/macros/u/\\d+/s/"), "/macros/s/")

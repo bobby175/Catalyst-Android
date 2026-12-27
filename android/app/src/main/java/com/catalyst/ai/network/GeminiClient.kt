@@ -840,6 +840,92 @@ class GeminiClient(
             )
         }
     }
+
+    /**
+     * Memverifikasi format + melakukan pengecekan live ke server Google Gemini (1 token)
+     * SEBELUM menyimpan API Key, sehingga key salah format, tidak valid, atau diblokir/bocor
+     * tidak akan pernah tersimpan.
+     */
+    suspend fun validateApiKey(rawKey: String): GeminiKeyValidationResult = withContext(Dispatchers.IO) {
+        val clean = rawKey.trim()
+        val fmt = GeminiApiKeyValidator.validateFormat(clean)
+        if (fmt is GeminiKeyValidationResult.Invalid) return@withContext fmt
+
+        val probeReq = GeminiRequest(
+            contents = listOf(GeminiContent(parts = listOf(GeminiPart(text = "ok")))),
+            generationConfig = GenerationConfig(
+                maxOutputTokens = 1,
+                thinkingConfig = ThinkingConfig(thinkingBudget = 0)
+            )
+        )
+        val url = "https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent?key=$clean"
+        val body = json.encodeToString(probeReq).toRequestBody("application/json".toMediaType())
+        val req = Request.Builder().url(url).post(body).build()
+
+        runCatching {
+            quickHttp.newCall(req).execute().use { resp ->
+                val text = resp.body?.string().orEmpty()
+                if (resp.isSuccessful) {
+                    GeminiKeyValidationResult.Valid("API Key Gemini valid & aktif ✓")
+                } else {
+                    GeminiApiKeyValidator.classifyHttpError(resp.code, text)
+                }
+            }
+        }.getOrElse { err ->
+            GeminiKeyValidationResult.Invalid(
+                "Gagal menghubungi server Google Gemini untuk verifikasi (${err.message ?: "offline"}). Periksa internet lalu coba lagi."
+            )
+        }
+    }
+}
+
+sealed class GeminiKeyValidationResult {
+    data class Valid(val message: String) : GeminiKeyValidationResult()
+    data class Invalid(val message: String) : GeminiKeyValidationResult()
+}
+
+object GeminiApiKeyValidator {
+    private val VALID_KEY_REGEX = Regex("""^AIza[0-9A-Za-z_\-]{31,60}$""")
+
+    fun validateFormat(rawKey: String): GeminiKeyValidationResult {
+        val clean = rawKey.trim()
+        if (clean.isEmpty()) {
+            return GeminiKeyValidationResult.Invalid("API Key Gemini kosong.")
+        }
+        if (clean.any { it.isWhitespace() }) {
+            return GeminiKeyValidationResult.Invalid(
+                "API Key tidak boleh mengandung spasi atau baris baru. Salin ulang key utuh dari aistudio.google.com/apikey."
+            )
+        }
+        if (!clean.startsWith("AIza")) {
+            return GeminiKeyValidationResult.Invalid(
+                "Format API Key Gemini tidak valid — harus diawali \"AIza...\" dari aistudio.google.com/apikey."
+            )
+        }
+        if (!VALID_KEY_REGEX.matches(clean)) {
+            return GeminiKeyValidationResult.Invalid(
+                "Panjang atau karakter API Key Gemini tidak valid (${clean.length} karakter). Pastikan key disalin utuh."
+            )
+        }
+        return GeminiKeyValidationResult.Valid("Format valid")
+    }
+
+    fun classifyHttpError(code: Int, rawBody: String): GeminiKeyValidationResult.Invalid {
+        val lower = rawBody.lowercase()
+        val msg = when {
+            lower.contains("reported as leaked") || lower.contains("leaked") ->
+                "API Key Gemini ini diblokir Google karena terdeteksi bocor. Buat API Key baru gratis di aistudio.google.com/apikey."
+            lower.contains("api_key_invalid") || lower.contains("api key not valid") || (code == 400 && lower.contains("api key")) ->
+                "API Key Gemini tidak valid. Periksa kembali atau buat kunci baru di aistudio.google.com/apikey."
+            code == 429 || lower.contains("resource_exhausted") || lower.contains("quota") ->
+                "API Key tidak dapat diverifikasi karena kuota/limit sedang penuh (429). Coba beberapa saat lagi atau gunakan kunci baru."
+            code == 403 ->
+                "Akses API Key Gemini ditolak Google (403). Pastikan kunci aktif & tidak dibatasi."
+            else ->
+                "Verifikasi API Key gagal (HTTP $code). Periksa kembali API Key Anda."
+        }
+        return GeminiKeyValidationResult.Invalid(msg)
+    }
 }
 
 data class ScannedReceptionRow(
