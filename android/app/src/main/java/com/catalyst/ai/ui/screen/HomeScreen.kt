@@ -122,6 +122,8 @@ import com.catalyst.ai.ui.sampleAccountLogoBackground
 import com.catalyst.ai.ui.styleForAccount
 import com.catalyst.ai.ui.CategoryIcon
 import com.catalyst.ai.ui.styleForCategory
+import com.catalyst.ai.ui.components.FloatingDeltaPill
+import com.catalyst.ai.ui.components.rememberAnimatedCurrencyValue
 import com.catalyst.ai.ui.theme.Berry600
 import com.catalyst.ai.ui.theme.Emerald100
 import com.catalyst.ai.ui.theme.Emerald500
@@ -689,27 +691,48 @@ private fun HeroBalance(
                     overflow = TextOverflow.Ellipsis
                 )
             } else {
-                Row(verticalAlignment = Alignment.Bottom) {
-                    Text(
-                        "Rp ",
-                        color = Color.White.copy(alpha = 0.90f),
-                        style = MaterialTheme.typography.titleLarge.copy(
-                            fontSize = 18.sp,
-                            lineHeight = 22.sp
-                        ),
-                        fontWeight = FontWeight.SemiBold,
-                        modifier = Modifier.padding(bottom = 3.dp)
-                    )
-                    Text(
-                        formatRupiahDigitsOnly(summary.balance),
-                        color = Color.White,
-                        style = MaterialTheme.typography.displayMedium.copy(
-                            fontSize = 32.sp,
-                            lineHeight = 36.sp
-                        ),
-                        fontWeight = FontWeight.ExtraBold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                val totalAnim = rememberAnimatedCurrencyValue(
+                    target = summary.balance,
+                    hidden = false,
+                    initialDurationMs = 720,
+                    updateDurationMs = 520
+                )
+                val totalGlow = when (totalAnim.flashDirection) {
+                    1 -> Shadow(color = Color(0xCC86EFAC), offset = Offset.Zero, blurRadius = 22f)
+                    -1 -> Shadow(color = Color(0xCCFDA4AF), offset = Offset.Zero, blurRadius = 22f)
+                    else -> null
+                }
+                Row(
+                    verticalAlignment = Alignment.Bottom,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Row(verticalAlignment = Alignment.Bottom, modifier = Modifier.weight(1f, fill = false)) {
+                        Text(
+                            "Rp ",
+                            color = Color.White.copy(alpha = 0.90f),
+                            style = MaterialTheme.typography.titleLarge.copy(
+                                fontSize = 18.sp,
+                                lineHeight = 22.sp
+                            ),
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.padding(bottom = 3.dp)
+                        )
+                        Text(
+                            formatRupiahDigitsOnly(totalAnim.displayValue),
+                            color = Color.White,
+                            style = MaterialTheme.typography.displayMedium.copy(
+                                fontSize = 32.sp,
+                                lineHeight = 36.sp,
+                                shadow = totalGlow
+                            ),
+                            fontWeight = FontWeight.ExtraBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    FloatingDeltaPill(
+                        delta = totalAnim.activeDelta,
+                        modifier = Modifier.padding(bottom = 6.dp)
                     )
                 }
             }
@@ -864,12 +887,24 @@ private fun SummaryPill(
                 )
             }
             Spacer(Modifier.height(3.dp))
+            val pillAnim = rememberAnimatedCurrencyValue(
+                target = value,
+                hidden = hidden,
+                initialDurationMs = 700,
+                updateDurationMs = 520
+            )
+            val pillGlow = when (pillAnim.flashDirection) {
+                1 -> Shadow(color = Color(0xBB86EFAC), offset = Offset.Zero, blurRadius = 16f)
+                -1 -> Shadow(color = Color(0xBBFDA4AF), offset = Offset.Zero, blurRadius = 16f)
+                else -> null
+            }
             Text(
-                if (hidden) "••••" else formatRupiah(value),
+                if (hidden) "••••" else formatRupiah(pillAnim.displayValue),
                 color = Color.White,
                 style = MaterialTheme.typography.titleSmall.copy(
                     fontSize = 14.5.sp,
-                    lineHeight = 18.sp
+                    lineHeight = 18.sp,
+                    shadow = pillGlow
                 ),
                 fontWeight = FontWeight.ExtraBold,
                 maxLines = 1,
@@ -1113,13 +1148,25 @@ private fun AccountCard(
         else -> style.tint.copy(alpha = if (isDark) 0.22f else 0.16f)
     }
 
+    val walletAnim = rememberAnimatedCurrencyValue(
+        target = ab.saldo,
+        hidden = hideBalance,
+        initialDurationMs = 660,
+        updateDurationMs = 500
+    )
+    val effectiveBorderColor = when (walletAnim.flashDirection) {
+        1 -> Emerald500
+        -1 -> Rose500
+        else -> borderColor
+    }
+
     Card(
         modifier = Modifier
             .width(cardWidth)
             .height(92.dp),
         shape = RoundedCornerShape(14.dp),
         colors = CardDefaults.cardColors(containerColor = containerColor),
-        border = BorderStroke(1.dp, borderColor),
+        border = BorderStroke(if (walletAnim.flashDirection != 0) 1.6.dp else 1.dp, effectiveBorderColor),
         elevation = CardDefaults.cardElevation(
             defaultElevation = if (isBrandColorCard && !isDark) 2.dp else 0.dp
         ),
@@ -1185,7 +1232,7 @@ private fun AccountCard(
 
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(
-                    text = if (hideBalance) "Rp ••••••" else formatRupiah(ab.saldo),
+                    text = if (hideBalance) "Rp ••••••" else formatRupiah(walletAnim.displayValue),
                     style = MaterialTheme.typography.titleSmall.copy(
                         fontSize = 12.sp,
                         lineHeight = 15.sp,

@@ -18,6 +18,7 @@ import com.catalyst.ai.network.GeminiApiKeyValidator
 import com.catalyst.ai.network.GeminiKeyValidationResult
 import com.catalyst.ai.service.MacroDroidNotificationPayload
 import com.catalyst.ai.service.MacroDroidParser
+import com.catalyst.ai.ui.components.AnimatedCurrencyHelper
 import com.catalyst.ai.ui.screen.FloatingBubblePhysics
 import com.catalyst.ai.ui.screen.normalizeCustomCategoryNameInput
 import com.catalyst.ai.ui.screen.resolveCustomCategoryToSave
@@ -308,8 +309,28 @@ class BigUpdateV390Test {
         assertTrue(driveResp.ok)
         assertEquals("drive_abc123", driveResp.fileId)
 
-        // Update comparator confirms 29 / 3.9.3 -> 30 / 3.9.4 triggers update
-        assertTrue(AppVersionComparator.isUpdateAvailable(29, "3.9.3", 30, "3.9.4"))
+        // Update comparator confirms 30 / 3.9.4 -> 31 / 3.9.5 triggers update
+        assertTrue(AppVersionComparator.isUpdateAvailable(30, "3.9.4", 31, "3.9.5"))
+    }
+
+    @Test
+    fun `AnimatedCurrencyHelper computes easeOutCubic, interpolation, delta suppression on boot, and pill text`() {
+        assertEquals(0f, AnimatedCurrencyHelper.easeOutCubic(0f), 0.0001f)
+        assertEquals(1f, AnimatedCurrencyHelper.easeOutCubic(1f), 0.0001f)
+        assertTrue(AnimatedCurrencyHelper.easeOutCubic(0.5f) > 0.8f)
+
+        assertEquals(1_500_000.0, AnimatedCurrencyHelper.interpolateAmount(1_000_000.0, 2_000_000.0, 0.5f), 0.01)
+
+        // Initial reveal (previous == null) suppresses delta pill
+        assertNull(AnimatedCurrencyHelper.computeDeltaOrNull(null, 30_532_527.0))
+        // Tiny float jitter suppressed
+        assertNull(AnimatedCurrencyHelper.computeDeltaOrNull(100_000.0, 100_000.2))
+        // Real expense / income change emits exact delta
+        assertEquals(-85_000.0, AnimatedCurrencyHelper.computeDeltaOrNull(30_532_527.0, 30_447_527.0)!!, 0.01)
+        assertEquals(1_500_000.0, AnimatedCurrencyHelper.computeDeltaOrNull(30_447_527.0, 31_947_527.0)!!, 0.01)
+
+        assertEquals("+Rp 1.500.000", AnimatedCurrencyHelper.formatDeltaPill(1_500_000.0))
+        assertEquals("−Rp 85.000", AnimatedCurrencyHelper.formatDeltaPill(-85_000.0))
     }
 
     @Test
