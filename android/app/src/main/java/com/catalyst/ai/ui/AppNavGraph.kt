@@ -716,18 +716,20 @@ private fun LiquidGlassDockContainer(
 ) {
     val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
     val dockShape = RoundedCornerShape(32.dp)
+    val primaryTint = MaterialTheme.colorScheme.primary
+    val surfaceColor = MaterialTheme.colorScheme.surface
     val glassFill = if (isDark) {
         Brush.verticalGradient(
             colors = listOf(
-                Color(0xB8382852),
-                Color(0xA31B132A)
+                surfaceColor.copy(alpha = 0.86f),
+                surfaceColor.copy(alpha = 0.72f)
             )
         )
     } else {
         Brush.verticalGradient(
             colors = listOf(
-                Color(0xBDFFFFFF),
-                Color(0x9EFCECF4)
+                Color.White.copy(alpha = 0.86f),
+                MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.70f)
             )
         )
     }
@@ -736,7 +738,7 @@ private fun LiquidGlassDockContainer(
             colors = listOf(
                 Color.White.copy(alpha = 0.34f),
                 Color.White.copy(alpha = 0.08f),
-                Berry500.copy(alpha = 0.18f)
+                primaryTint.copy(alpha = 0.22f)
             )
         )
     } else {
@@ -744,7 +746,7 @@ private fun LiquidGlassDockContainer(
             colors = listOf(
                 Color.White.copy(alpha = 0.96f),
                 Color.White.copy(alpha = 0.60f),
-                Berry600.copy(alpha = 0.16f)
+                primaryTint.copy(alpha = 0.18f)
             )
         )
     }
@@ -813,8 +815,8 @@ private fun GlassCenterFab(
             .shadow(
                 elevation = 12.dp,
                 shape = CircleShape,
-                ambientColor = Berry500,
-                spotColor = Berry500
+                ambientColor = MaterialTheme.colorScheme.primary,
+                spotColor = MaterialTheme.colorScheme.primary
             )
             .clip(CircleShape)
             .background(brandBrush())

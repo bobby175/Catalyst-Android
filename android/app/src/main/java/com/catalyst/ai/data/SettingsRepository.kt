@@ -78,6 +78,7 @@ data class AppSettings(
     val biometricEnabled: Boolean = false,
     val autoLockMinutes: Int = 5,
     val themeMode: String = "system",
+    val themePalette: String = "berry",
     val reminderEnabled: Boolean = true,
     val reminderTime: String = "21:00",
     /** Notifikasi lokal "pencatatan berhasil" (pesan dari Gemini) tiap kali transaksi tercatat. */
@@ -329,6 +330,7 @@ class SettingsRepository(context: Context) {
             biometricEnabled = prefs.getBoolean(KEY_BIOMETRIC, false),
             autoLockMinutes = prefs.getInt(KEY_AUTO_LOCK, 5),
             themeMode = prefs.getString(KEY_THEME, "system").orEmpty().ifBlank { "system" },
+            themePalette = prefs.getString(KEY_THEME_PALETTE, "berry").orEmpty().ifBlank { "berry" },
             reminderEnabled = prefs.getBoolean(KEY_REMINDER_ENABLED, true),
             reminderTime = prefs.getString(KEY_REMINDER_TIME, "21:00").orEmpty().ifBlank { "21:00" },
             successNotifEnabled = prefs.getBoolean(KEY_SUCCESS_NOTIF, true),
@@ -412,6 +414,7 @@ class SettingsRepository(context: Context) {
             .putBoolean(KEY_BIOMETRIC, restored.biometricEnabled)
             .putInt(KEY_AUTO_LOCK, restored.autoLockMinutes)
             .putString(KEY_THEME, restored.themeMode)
+            .putString(KEY_THEME_PALETTE, restored.themePalette)
             .putBoolean(KEY_REMINDER_ENABLED, restored.reminderEnabled)
             .putString(KEY_REMINDER_TIME, restored.reminderTime)
             .putBoolean(KEY_SUCCESS_NOTIF, restored.successNotifEnabled)
@@ -833,6 +836,12 @@ class SettingsRepository(context: Context) {
         _settings.value = _settings.value.copy(themeMode = mode)
     }
 
+    fun setThemePalette(palette: String) {
+        val clean = com.catalyst.ai.ui.theme.AppColorTheme.fromId(palette).id
+        prefs.edit().putString(KEY_THEME_PALETTE, clean).apply()
+        _settings.value = _settings.value.copy(themePalette = clean)
+    }
+
     fun setAutoLockMinutes(minutes: Int) {
         prefs.edit().putInt(KEY_AUTO_LOCK, minutes).apply()
         _settings.value = _settings.value.copy(autoLockMinutes = minutes)
@@ -984,6 +993,7 @@ class SettingsRepository(context: Context) {
         private const val KEY_BIOMETRIC = "biometric_enabled"
         private const val KEY_AUTO_LOCK = "auto_lock_minutes"
         private const val KEY_THEME = "theme_mode"
+        private const val KEY_THEME_PALETTE = "theme_palette"
         private const val KEY_REMINDER_ENABLED = "reminder_enabled"
         private const val KEY_REMINDER_TIME = "reminder_time"
         private const val KEY_SUCCESS_NOTIF = "success_notif_enabled"

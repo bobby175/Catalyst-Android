@@ -83,11 +83,9 @@ import androidx.compose.ui.unit.sp
 import com.catalyst.ai.ui.AiChatMessage
 import com.catalyst.ai.ui.AiFinanceViewModel
 import com.catalyst.ai.ui.theme.Amber500
-import com.catalyst.ai.ui.theme.Berry500
 import com.catalyst.ai.ui.theme.Emerald500
 import com.catalyst.ai.ui.theme.Emerald700
-import com.catalyst.ai.ui.theme.Orchid500
-import com.catalyst.ai.ui.theme.Periwinkle500
+import com.catalyst.ai.ui.theme.LocalBrandGradient
 import com.catalyst.ai.ui.theme.Rose600
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
@@ -262,6 +260,7 @@ fun FloatingAiChatOverlay(
         }
 
         // Draggable Edge-Snap Floating AI Bubble (disembunyikan saat popup chat terbuka)
+        val brandGrad = LocalBrandGradient.current
         if (!chatOpen && containerW > 0f && containerH > 0f) {
             Box(
                 modifier = Modifier
@@ -270,11 +269,11 @@ fun FloatingAiChatOverlay(
                     .shadow(
                         elevation = if (isDragging) 14.dp else 8.dp,
                         shape = CircleShape,
-                        ambientColor = Orchid500.copy(alpha = 0.38f),
-                        spotColor = Berry500.copy(alpha = 0.42f)
+                        ambientColor = brandGrad.first().copy(alpha = 0.40f),
+                        spotColor = brandGrad.last().copy(alpha = 0.42f)
                     )
                     .clip(CircleShape)
-                    .background(Brush.linearGradient(listOf(Berry500, Orchid500, Periwinkle500)))
+                    .background(Brush.linearGradient(brandGrad))
                     .border(1.5.dp, Color.White.copy(alpha = 0.75f), CircleShape)
                     .pointerInput(containerW, containerH) {
                         detectDragGestures(
@@ -405,11 +404,12 @@ private fun FloatingAiChatCard(
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f))
     ) {
         Column(Modifier.fillMaxSize()) {
+            val brandGrad = LocalBrandGradient.current
             // Compact Brand Header
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(Brush.horizontalGradient(listOf(Berry500, Orchid500, Periwinkle500)))
+                    .background(Brush.horizontalGradient(brandGrad))
                     .padding(horizontal = 14.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -566,7 +566,7 @@ private fun FloatingAiChatCard(
                     maxLines = 3,
                     shape = RoundedCornerShape(20.dp),
                     colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = Berry500,
+                        focusedBorderColor = MaterialTheme.colorScheme.primary,
                         unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant
                     ),
                     textStyle = MaterialTheme.typography.bodySmall,
@@ -578,7 +578,7 @@ private fun FloatingAiChatCard(
                         .size(42.dp)
                         .clip(CircleShape)
                         .background(
-                            if (canSend) Brush.linearGradient(listOf(Berry500, Orchid500))
+                            if (canSend) Brush.linearGradient(brandGrad)
                             else Brush.linearGradient(
                                 listOf(
                                     MaterialTheme.colorScheme.surfaceVariant,
@@ -619,14 +619,14 @@ private fun FloatingChatBubbleItem(msg: AiChatMessage) {
                 bottomStart = if (msg.isUser) 16.dp else 4.dp,
                 bottomEnd = if (msg.isUser) 4.dp else 16.dp
             ),
-            color = if (msg.isUser) Berry500 else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
+            color = if (msg.isUser) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
             border = if (msg.isUser) null else BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
         ) {
             Text(
                 text = msg.text,
                 style = MaterialTheme.typography.bodySmall,
                 lineHeight = 18.sp,
-                color = if (msg.isUser) Color.White else MaterialTheme.colorScheme.onSurface,
+                color = if (msg.isUser) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
             )
         }

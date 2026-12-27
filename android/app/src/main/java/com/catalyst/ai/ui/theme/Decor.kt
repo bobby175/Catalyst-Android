@@ -1,7 +1,9 @@
 package com.catalyst.ai.ui.theme
 
 import androidx.compose.foundation.background
+import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
@@ -13,19 +15,22 @@ import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.unit.dp
 
-/** Brush gradient brand (berry → orchid → periwinkle). */
-fun brandBrush(): Brush = Brush.linearGradient(BrandGradientColors)
+/** Brush gradient brand dinamis mengikuti tema warna aktif. */
+@Composable
+fun brandBrush(): Brush = Brush.linearGradient(LocalBrandGradient.current)
 
 /**
- * Latar header bergaya "candy": gradient brand + gelembung dan kilau lembut.
+ * Latar header dinamis: gradient tema warna aktif + gelembung dan kilau lembut.
  * Dipakai di header Home/Statistik/Money/Pengaturan, layar kunci, dan onboarding
- * supaya semua layar punya nuansa yang sama. Konten di atasnya tetap putih.
+ * supaya semua layar langsung mengikuti tema warna yang dipilih pengguna.
  */
-fun Modifier.brandHeaderBackground(shape: Shape = RectangleShape): Modifier =
+fun Modifier.brandHeaderBackground(shape: Shape = RectangleShape): Modifier = composed {
+    val grad = LocalBrandGradient.current
     this
         .clip(shape)
-        .background(brandBrush())
+        .background(Brush.linearGradient(grad))
         .drawBehind { drawCuteBubbles() }
+}
 
 private fun DrawScope.drawCuteBubbles() {
     val w = size.width
@@ -37,10 +42,10 @@ private fun DrawScope.drawCuteBubbles() {
     drawCircle(Color.White.copy(alpha = 0.06f), radius = w * 0.22f, center = Offset(w * 0.04f, h * 1.02f))
     // Gelembung kecil yang "melayang"
     drawCircle(Color.White.copy(alpha = 0.14f), radius = 7.dp.toPx(), center = Offset(w * 0.68f, h * 0.24f))
-    drawCircle(Peach300.copy(alpha = 0.30f), radius = 4.dp.toPx(), center = Offset(w * 0.90f, h * 0.70f))
+    drawCircle(Color.White.copy(alpha = 0.22f), radius = 4.dp.toPx(), center = Offset(w * 0.90f, h * 0.70f))
     // Kilau bintang 4 sudut
     drawSparkle(Offset(w * 0.80f, h * 0.48f), 7.dp.toPx(), Color.White.copy(alpha = 0.55f))
-    drawSparkle(Offset(w * 0.56f, h * 0.12f), 4.5.dp.toPx(), Butter300.copy(alpha = 0.65f))
+    drawSparkle(Offset(w * 0.56f, h * 0.12f), 4.5.dp.toPx(), Color.White.copy(alpha = 0.48f))
 }
 
 private fun DrawScope.drawSparkle(center: Offset, radius: Float, color: Color) {

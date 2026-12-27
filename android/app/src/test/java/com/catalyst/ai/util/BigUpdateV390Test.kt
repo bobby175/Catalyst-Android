@@ -19,6 +19,7 @@ import com.catalyst.ai.service.MacroDroidParser
 import com.catalyst.ai.ui.screen.FloatingBubblePhysics
 import com.catalyst.ai.ui.screen.normalizeCustomCategoryNameInput
 import com.catalyst.ai.ui.screen.resolveCustomCategoryToSave
+import com.catalyst.ai.ui.theme.AppColorTheme
 import kotlinx.serialization.json.Json
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -305,8 +306,23 @@ class BigUpdateV390Test {
         assertTrue(driveResp.ok)
         assertEquals("drive_abc123", driveResp.fileId)
 
-        // Update comparator confirms 27 / 3.9.1 -> 28 / 3.9.2 triggers update
-        assertTrue(AppVersionComparator.isUpdateAvailable(27, "3.9.1", 28, "3.9.2"))
+        // Update comparator confirms 28 / 3.9.2 -> 29 / 3.9.3 triggers update
+        assertTrue(AppVersionComparator.isUpdateAvailable(28, "3.9.2", 29, "3.9.3"))
+    }
+
+    @Test
+    fun `AppColorTheme exposes 6 distinct curated palettes with valid gradients and safe fallback`() {
+        assertEquals(6, AppColorTheme.entries.size)
+        val ids = AppColorTheme.entries.map { it.id }.toSet()
+        assertEquals(setOf("berry", "ocean", "emerald", "sunset", "royal", "obsidian"), ids)
+        AppColorTheme.entries.forEach { pal ->
+            assertEquals(3, pal.lightGradient.size)
+            assertEquals(3, pal.darkGradient.size)
+            assertTrue(pal.label.isNotBlank())
+            assertEquals(pal, AppColorTheme.fromId(pal.id.uppercase()))
+        }
+        assertEquals(AppColorTheme.BERRY, AppColorTheme.fromId("unknown_theme"))
+        assertEquals(AppColorTheme.BERRY, AppColorTheme.fromId(null))
     }
 
     @Test

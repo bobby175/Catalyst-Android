@@ -299,7 +299,9 @@ fun SettingsScreen(
 
                         ThemeSectionContent(
                             current = state.themeMode,
-                            onChange = vm::setThemeMode
+                            onChange = vm::setThemeMode,
+                            currentPalette = state.themePalette,
+                            onChangePalette = vm::setThemePalette
                         )
 
                         Spacer(Modifier.height(12.dp))
@@ -361,7 +363,9 @@ fun SettingsScreen(
                     SettingsCard {
                         ThemeSectionContent(
                             current = state.themeMode,
-                            onChange = vm::setThemeMode
+                            onChange = vm::setThemeMode,
+                            currentPalette = state.themePalette,
+                            onChangePalette = vm::setThemePalette
                         )
 
                         Spacer(Modifier.height(12.dp))
@@ -2954,7 +2958,12 @@ private fun InstagramRow() {
 }
 
 @Composable
-private fun ThemeSectionContent(current: String, onChange: (String) -> Unit) {
+private fun ThemeSectionContent(
+    current: String,
+    onChange: (String) -> Unit,
+    currentPalette: String = "berry",
+    onChangePalette: (String) -> Unit = {}
+) {
     Text(
         "Tampilan",
         style = MaterialTheme.typography.titleSmall,
@@ -2968,6 +2977,88 @@ private fun ThemeSectionContent(current: String, onChange: (String) -> Unit) {
         ThemeOption("system", current, onChange, "Sistem", Modifier.weight(1f))
         ThemeOption("light", current, onChange, "Terang", Modifier.weight(1f))
         ThemeOption("dark", current, onChange, "Gelap", Modifier.weight(1f))
+    }
+    Spacer(Modifier.height(14.dp))
+    Text(
+        "Tema Warna",
+        style = MaterialTheme.typography.labelMedium,
+        fontWeight = FontWeight.SemiBold,
+        color = MaterialTheme.colorScheme.onSurfaceVariant
+    )
+    Spacer(Modifier.height(8.dp))
+    val activePalette = com.catalyst.ai.ui.theme.AppColorTheme.fromId(currentPalette)
+    val rows = com.catalyst.ai.ui.theme.AppColorTheme.entries.chunked(2)
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        rows.forEach { pair ->
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                pair.forEach { pal ->
+                    val selected = pal == activePalette
+                    Surface(
+                        onClick = { onChangePalette(pal.id) },
+                        modifier = Modifier.weight(1f),
+                        shape = RoundedCornerShape(16.dp),
+                        color = if (selected) {
+                            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
+                        } else {
+                            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
+                        },
+                        border = BorderStroke(
+                            width = if (selected) 1.75.dp else 1.dp,
+                            color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)
+                        )
+                    ) {
+                        Column(modifier = Modifier.padding(10.dp)) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(26.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(Brush.horizontalGradient(pal.lightGradient)),
+                                contentAlignment = Alignment.CenterEnd
+                            ) {
+                                if (selected) {
+                                    Box(
+                                        modifier = Modifier
+                                            .padding(end = 6.dp)
+                                            .size(18.dp)
+                                            .clip(CircleShape)
+                                            .background(Color.White.copy(alpha = 0.92f)),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            Icons.Default.Check,
+                                            contentDescription = "Aktif",
+                                            tint = pal.lightGradient.first(),
+                                            modifier = Modifier.size(13.dp)
+                                        )
+                                    }
+                                }
+                            }
+                            Spacer(Modifier.height(7.dp))
+                            Text(
+                                text = pal.label,
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = pal.subtitle,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
+                if (pair.size == 1) Spacer(Modifier.weight(1f))
+            }
+        }
     }
 }
 

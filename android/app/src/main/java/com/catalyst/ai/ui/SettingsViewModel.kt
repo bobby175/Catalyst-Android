@@ -49,6 +49,7 @@ class SettingsViewModel(
         val biometricEnabled: Boolean = false,
         val autoLockMinutes: Int = 5,
         val themeMode: String = "system",
+        val themePalette: String = "berry",
         val reminderEnabled: Boolean = true,
         val reminderTime: String = "21:00",
         val successNotifEnabled: Boolean = true,
@@ -99,6 +100,7 @@ class SettingsViewModel(
                     biometricEnabled = s.biometricEnabled,
                     autoLockMinutes = s.autoLockMinutes,
                     themeMode = s.themeMode,
+                    themePalette = s.themePalette,
                     reminderEnabled = s.reminderEnabled,
                     reminderTime = s.reminderTime,
                     successNotifEnabled = s.successNotifEnabled
@@ -125,6 +127,7 @@ class SettingsViewModel(
             biometricEnabled = s.biometricEnabled,
             autoLockMinutes = s.autoLockMinutes,
             themeMode = s.themeMode,
+            themePalette = s.themePalette,
             reminderEnabled = s.reminderEnabled,
             reminderTime = s.reminderTime,
             successNotifEnabled = s.successNotifEnabled,
@@ -821,6 +824,12 @@ class SettingsViewModel(
     fun setThemeMode(mode: String) {
         repo.setThemeMode(mode)
         _state.value = _state.value.copy(themeMode = mode)
+    }
+
+    fun setThemePalette(palette: String) {
+        val clean = com.catalyst.ai.ui.theme.AppColorTheme.fromId(palette).id
+        repo.setThemePalette(clean)
+        _state.value = _state.value.copy(themePalette = clean)
     }
 
     fun setBiometricEnabled(enabled: Boolean) {

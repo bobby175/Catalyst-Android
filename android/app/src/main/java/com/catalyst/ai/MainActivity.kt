@@ -49,7 +49,8 @@ class MainActivity : FragmentActivity() {
                 "dark" -> true
                 else -> systemDark
             }
-            CatalystTheme(darkTheme = darkTheme) {
+            val colorTheme = com.catalyst.ai.ui.theme.AppColorTheme.fromId(settings.themePalette)
+            CatalystTheme(darkTheme = darkTheme, colorTheme = colorTheme) {
                 Surface(
                     modifier = Modifier.fillMaxSize(),
                     color = MaterialTheme.colorScheme.background
