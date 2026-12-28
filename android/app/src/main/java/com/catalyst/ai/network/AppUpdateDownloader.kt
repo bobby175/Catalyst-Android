@@ -198,6 +198,7 @@ class AppUpdateDownloader(
                             partFile.copyTo(targetFile, overwrite = true)
                             partFile.delete()
                         }
+                        recordPendingUpdateMeta(appContext, targetFile.absolutePath, info.versionCode, info.versionName)
                         _state.value = UpdateDownloadState.ReadyToInstall(
                             versionName = info.versionName,
                             filePath = targetFile.absolutePath
@@ -236,13 +237,16 @@ class AppUpdateDownloader(
 
     /**
      * Hapus otomatis file APK update di cache internal yang versinya sudah terpasang
-     * (`<= installedVersionName`) beserta sisa file `.part` yang tidak aktif.
+     * (`<= installedVersionName` atau `<= installedVersionCode`) beserta sisa file `.part`.
      */
-    fun cleanupInstalledUpdates(installedVersionName: String = BuildConfig.VERSION_NAME): Int {
+    fun cleanupInstalledUpdates(
+        installedVersionName: String = BuildConfig.VERSION_NAME,
+        installedVersionCode: Int = BuildConfig.VERSION_CODE
+    ): Int {
         if (_state.value is UpdateDownloadState.Downloading && activeJob?.isActive == true) {
             return 0
         }
-        val deleted = cleanupInstalledUpdates(appContext, installedVersionName)
+        val deleted = cleanupInstalledUpdates(appContext, installedVersionName, installedVersionCode)
         val cur = _state.value
         if (cur is UpdateDownloadState.ReadyToInstall && !File(cur.filePath).exists()) {
             _state.value = UpdateDownloadState.Idle
@@ -307,8 +311,29 @@ class AppUpdateDownloader(
 
     companion object {
         private const val MIN_APK_BYTES = 1_000_000L
+        private const val CLEANUP_PREFS = "catalyst_update_cleanup"
+        private const val KEY_PENDING_PATH = "pending_apk_path"
+        private const val KEY_PENDING_CODE = "pending_apk_version_code"
+        private const val KEY_PENDING_NAME = "pending_apk_version_name"
         private val CACHED_APK_VERSION_REGEX =
             Regex("""^Catalyst-v([^-]+)-release\.apk$""", RegexOption.IGNORE_CASE)
+
+        internal fun recordPendingUpdateMeta(
+            context: Context,
+            filePath: String,
+            versionCode: Int,
+            versionName: String
+        ) {
+            runCatching {
+                context.applicationContext
+                    .getSharedPreferences(CLEANUP_PREFS, Context.MODE_PRIVATE)
+                    .edit()
+                    .putString(KEY_PENDING_PATH, filePath)
+                    .putInt(KEY_PENDING_CODE, versionCode)
+                    .putString(KEY_PENDING_NAME, versionName)
+                    .apply()
+            }
+        }
 
         fun shouldDeleteCachedUpdateFile(fileName: String, installedVersionName: String): Boolean {
             val clean = fileName.trim()
@@ -325,11 +350,32 @@ class AppUpdateDownloader(
 
         fun cleanupInstalledUpdates(
             context: Context,
-            installedVersionName: String = BuildConfig.VERSION_NAME
+            installedVersionName: String = BuildConfig.VERSION_NAME,
+            installedVersionCode: Int = BuildConfig.VERSION_CODE
         ): Int {
-            val dir = File(context.applicationContext.cacheDir, "updates")
-            if (!dir.exists() || !dir.isDirectory) return 0
+            val appCtx = context.applicationContext
             var deleted = 0
+
+            // 1. Cek file pending yang tercatat saat unduhan terakhir selesai
+            runCatching {
+                val prefs = appCtx.getSharedPreferences(CLEANUP_PREFS, Context.MODE_PRIVATE)
+                val pendingPath = prefs.getString(KEY_PENDING_PATH, "").orEmpty()
+                val pendingCode = prefs.getInt(KEY_PENDING_CODE, 0)
+                val pendingName = prefs.getString(KEY_PENDING_NAME, "").orEmpty()
+                val alreadyInstalled = (pendingCode > 0 && installedVersionCode >= pendingCode) ||
+                    (pendingName.isNotBlank() && AppVersionComparator.compareSemver(pendingName, installedVersionName) <= 0)
+                if (pendingPath.isNotBlank() && alreadyInstalled) {
+                    val pendingFile = File(pendingPath)
+                    if (pendingFile.exists() && pendingFile.isFile && runCatching { pendingFile.delete() }.getOrDefault(false)) {
+                        deleted++
+                    }
+                    prefs.edit().remove(KEY_PENDING_PATH).remove(KEY_PENDING_CODE).remove(KEY_PENDING_NAME).apply()
+                }
+            }
+
+            // 2. Sapu bersih folder cacheDir/updates untuk semua APK lama/terpasang & sisa .part
+            val dir = File(appCtx.cacheDir, "updates")
+            if (!dir.exists() || !dir.isDirectory) return deleted
             dir.listFiles()?.forEach { f ->
                 if (f.isFile && shouldDeleteCachedUpdateFile(f.name, installedVersionName)) {
                     if (runCatching { f.delete() }.getOrDefault(false)) deleted++
@@ -359,6 +405,19 @@ class AppUpdateDownloader(
                 val fileName = clean.substring(idx + marker.length).substringBefore("?")
                 if (fileName.endsWith(".apk", ignoreCase = true)) {
                     out.add("https://raw.githubusercontent.com/bobby175/Dashboard/main/downloads/$fileName")
+                }
+            }
+            val rawPrefix = "https://raw.githubusercontent.com/bobby175/FileApk/main/"
+            val ghRawPrefix = "https://github.com/bobby175/FileApk/raw/main/"
+            if (clean.startsWith(rawPrefix, ignoreCase = true)) {
+                val rel = clean.substring(rawPrefix.length).substringBefore("?")
+                if (rel.endsWith(".apk", ignoreCase = true)) {
+                    out.add("$ghRawPrefix$rel")
+                }
+            } else if (clean.startsWith(ghRawPrefix, ignoreCase = true)) {
+                val rel = clean.substring(ghRawPrefix.length).substringBefore("?")
+                if (rel.endsWith(".apk", ignoreCase = true)) {
+                    out.add("$rawPrefix$rel")
                 }
             }
             return out.distinct()

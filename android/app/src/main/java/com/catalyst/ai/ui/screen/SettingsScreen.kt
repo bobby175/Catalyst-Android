@@ -682,10 +682,10 @@ fun SettingsScreen(
                                     is com.catalyst.ai.network.UpdateDownloadState.Downloading ->
                                         "Mengunduh v${dl.versionName} · ${dl.progressLabel()}"
                                     is com.catalyst.ai.network.UpdateDownloadState.ReadyToInstall ->
-                                        "✅ v${dl.versionName} siap dipasang · Terpasang v${com.catalyst.ai.BuildConfig.VERSION_NAME}"
+                                        "✅ v${dl.versionName} siap dipasang · APK otomatis terhapus setelah install"
                                     else -> availableUpdate?.let {
                                         "✨ v${it.versionName} tersedia · Terpasang v${com.catalyst.ai.BuildConfig.VERSION_NAME}"
-                                    } ?: "Catalyst v${com.catalyst.ai.BuildConfig.VERSION_NAME}"
+                                    } ?: "Catalyst v${com.catalyst.ai.BuildConfig.VERSION_NAME} · Auto-hapus APK aktif"
                                 },
                                 style = MaterialTheme.typography.labelSmall,
                                 color = if (availableUpdate != null || updateDownloadState !is com.catalyst.ai.network.UpdateDownloadState.Idle) {

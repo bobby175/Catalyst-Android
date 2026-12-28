@@ -111,10 +111,12 @@ class AppUpdateChecker(
 
     companion object {
         val MANIFEST_URLS = listOf(
+            "https://raw.githubusercontent.com/bobby175/FileApk/main/Catalyst/version.json",
+            "https://cdn.jsdelivr.net/gh/bobby175/FileApk@main/Catalyst/version.json",
             "https://dashboard-catat-keuangan.vercel.app/version.json",
             "https://raw.githubusercontent.com/bobby175/Dashboard/main/version.json"
         )
-        const val MANIFEST_URL = "https://dashboard-catat-keuangan.vercel.app/version.json"
+        const val MANIFEST_URL = "https://raw.githubusercontent.com/bobby175/FileApk/main/Catalyst/version.json"
         private const val CHECK_INTERVAL_MS = 6L * 60L * 60L * 1000L
     }
 }

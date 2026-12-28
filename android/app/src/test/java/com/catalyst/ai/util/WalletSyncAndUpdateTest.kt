@@ -122,6 +122,21 @@ class WalletSyncAndUpdateTest {
             urls
         )
 
+        val fileApkUrls = AppUpdateDownloader.candidateDownloadUrls(
+            "https://raw.githubusercontent.com/bobby175/FileApk/main/Catalyst/Catalyst-v3.9.8-release.apk"
+        )
+        assertEquals(
+            listOf(
+                "https://raw.githubusercontent.com/bobby175/FileApk/main/Catalyst/Catalyst-v3.9.8-release.apk",
+                "https://github.com/bobby175/FileApk/raw/main/Catalyst/Catalyst-v3.9.8-release.apk"
+            ),
+            fileApkUrls
+        )
+        assertTrue(
+            com.catalyst.ai.network.AppUpdateChecker.MANIFEST_URLS.first()
+                .contains("bobby175/FileApk/main/Catalyst/version.json")
+        )
+
         val dl = UpdateDownloadState.Downloading(
             versionName = "3.4.4",
             downloadedBytes = 10L * 1024L * 1024L,
