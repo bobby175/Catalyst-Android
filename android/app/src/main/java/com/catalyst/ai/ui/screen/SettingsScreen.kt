@@ -1408,7 +1408,7 @@ private fun CompactGeminiForm(
 ) {
     LabeledTextField(
         label = "Gemini API Key",
-        placeholder = "AIzaSy...",
+        placeholder = "AIza... atau AQ....",
         icon = Icons.Default.Key,
         value = key,
         onChange = onChange,

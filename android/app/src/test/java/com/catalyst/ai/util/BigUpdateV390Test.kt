@@ -309,8 +309,8 @@ class BigUpdateV390Test {
         assertTrue(driveResp.ok)
         assertEquals("drive_abc123", driveResp.fileId)
 
-        // Update comparator confirms 30 / 3.9.4 -> 31 / 3.9.5 triggers update
-        assertTrue(AppVersionComparator.isUpdateAvailable(30, "3.9.4", 31, "3.9.5"))
+        // Update comparator confirms 31 / 3.9.5 -> 32 / 3.9.6 triggers update
+        assertTrue(AppVersionComparator.isUpdateAvailable(31, "3.9.5", 32, "3.9.6"))
     }
 
     @Test
@@ -334,15 +334,19 @@ class BigUpdateV390Test {
     }
 
     @Test
-    fun `GeminiApiKeyValidator rejects malformed keys and classifies leaked, invalid, and quota errors accurately`() {
-        // Valid 39-char synthetic format (not a real key)
-        val okKey = "AIza" + "AbCdEf0123456789_-AbCdEf01234567890"
-        assertTrue(GeminiApiKeyValidator.validateFormat(okKey) is GeminiKeyValidationResult.Valid)
+    fun `GeminiApiKeyValidator accepts both AIza and AQ keys, rejects malformed keys, and classifies HTTP errors`() {
+        // Valid 39-char legacy format & new AQ. Auth/Vertex Express format (synthetic, not real keys)
+        val okLegacy = "AIza" + "AbCdEf0123456789_-AbCdEf01234567890"
+        val okAq = "AQ." + "Ab8RN6AbCdEf0123456789_-XyZ.0123456789abcdef"
+        assertTrue(GeminiApiKeyValidator.validateFormat(okLegacy) is GeminiKeyValidationResult.Valid)
+        assertTrue(GeminiApiKeyValidator.validateFormat(okAq) is GeminiKeyValidationResult.Valid)
 
         // Rejected formats: empty, wrong prefix, placeholder, whitespace inside, too short
         assertTrue(GeminiApiKeyValidator.validateFormat("") is GeminiKeyValidationResult.Invalid)
         assertTrue(GeminiApiKeyValidator.validateFormat("sk-123456789012345678901234567890123456") is GeminiKeyValidationResult.Invalid)
         assertTrue(GeminiApiKeyValidator.validateFormat("AIzaSy...") is GeminiKeyValidationResult.Invalid)
+        assertTrue(GeminiApiKeyValidator.validateFormat("AQ.Ab8RN...") is GeminiKeyValidationResult.Invalid)
+        assertTrue(GeminiApiKeyValidator.validateFormat("AQ.12345") is GeminiKeyValidationResult.Invalid)
         assertTrue(GeminiApiKeyValidator.validateFormat("AIza1234567890 1234567890123456789012345") is GeminiKeyValidationResult.Invalid)
         assertTrue(GeminiApiKeyValidator.validateFormat("AIzaShort123") is GeminiKeyValidationResult.Invalid)
 
@@ -352,6 +356,9 @@ class BigUpdateV390Test {
 
         val invalid = GeminiApiKeyValidator.classifyHttpError(400, """{"error":{"status":"INVALID_ARGUMENT","message":"API key not valid."}}""")
         assertTrue(invalid.message.lowercase().contains("tidak valid"))
+
+        val unauth = GeminiApiKeyValidator.classifyHttpError(401, """{"error":{"status":"UNAUTHENTICATED"}}""")
+        assertTrue(unauth.message.contains("401"))
 
         val quota = GeminiApiKeyValidator.classifyHttpError(429, """{"error":{"status":"RESOURCE_EXHAUSTED"}}""")
         assertTrue(quota.message.lowercase().contains("kuota"))

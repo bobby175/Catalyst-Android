@@ -38,6 +38,53 @@ class GeminiClient(
     private val settings: com.catalyst.ai.data.SettingsRepository,
     private val model: String = "gemini-2.5-flash"
 ) {
+    private val vertexExpressKeys = java.util.concurrent.ConcurrentHashMap<String, Boolean>()
+
+    private fun postGeminiRaw(
+        client: OkHttpClient,
+        apiKey: String,
+        request: GeminiRequest
+    ): Pair<Int, String> {
+        val clean = apiKey.trim()
+        val encKey = java.net.URLEncoder.encode(clean, "UTF-8")
+        val payloadJson = json.encodeToString(request)
+        val media = "application/json".toMediaType()
+        val devUrl = "https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent?key=$encKey"
+        val vertexUrl = "https://aiplatform.googleapis.com/v1/publishers/google/models/$model:generateContent?key=$encKey"
+
+        fun exec(url: String, withHeader: Boolean): Pair<Int, String> {
+            val builder = Request.Builder()
+                .url(url)
+                .post(payloadJson.toRequestBody(media))
+            if (withHeader) builder.header("x-goog-api-key", clean)
+            return client.newCall(builder.build()).execute().use { resp ->
+                resp.code to resp.body?.string().orEmpty()
+            }
+        }
+
+        val isAq = clean.startsWith("AQ.")
+        if (isAq && vertexExpressKeys[clean] == true) {
+            return exec(vertexUrl, withHeader = false)
+        }
+
+        val (code, text) = exec(devUrl, withHeader = true)
+        if (code in 200..299) return code to text
+
+        // Untuk key baru berawalan AQ. (Vertex AI Express), otomatis fallback ke aiplatform.googleapis.com
+        val lower = text.lowercase()
+        val isLeaked = lower.contains("reported as leaked") || lower.contains("leaked")
+        if (isAq && !isLeaked && (code == 400 || code == 401 || code == 403 || code == 404)) {
+            val (vCode, vText) = exec(vertexUrl, withHeader = false)
+            if (vCode in 200..299) {
+                vertexExpressKeys[clean] = true
+                return vCode to vText
+            }
+            // Kembalikan error yang paling informatif
+            return if (vCode != 404) vCode to vText else code to text
+        }
+        return code to text
+    }
+
     suspend fun generateText(prompt: String): String = withContext(Dispatchers.IO) {
         val apiKey = settings.get().geminiKey
         require(apiKey.isNotBlank()) { "Gemini API key belum diatur. Buka Pengaturan." }
@@ -52,18 +99,11 @@ class GeminiClient(
             )
         )
 
-        val url = "https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent?key=$apiKey"
-        val body = json.encodeToString(request)
-            .toRequestBody("application/json".toMediaType())
-
-        val req = Request.Builder().url(url).post(body).build()
-        http.newCall(req).execute().use { resp ->
-            val text = resp.body?.string().orEmpty()
-            if (!resp.isSuccessful) {
-                throw IOException(friendlyGeminiError(resp.code, text))
-            }
-            extractText(text)
+        val (code, text) = postGeminiRaw(http, apiKey, request)
+        if (code !in 200..299) {
+            throw IOException(friendlyGeminiError(code, text))
         }
+        extractText(text)
     }
 
     /**
@@ -101,14 +141,9 @@ class GeminiClient(
                     thinkingConfig = ThinkingConfig(thinkingBudget = 0)
                 )
             )
-            val url = "https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent?key=$apiKey"
-            val body = json.encodeToString(request).toRequestBody("application/json".toMediaType())
-            val req = Request.Builder().url(url).post(body).build()
-            quickHttp.newCall(req).execute().use { resp ->
-                val text = resp.body?.string().orEmpty()
-                if (!resp.isSuccessful) throw IOException("Gemini ${resp.code}")
-                extractText(text)
-            }
+            val (code, text) = postGeminiRaw(quickHttp, apiKey, request)
+            if (code !in 200..299) throw IOException("Gemini $code")
+            extractText(text)
         }
 
     suspend fun parseReceipt(imageBytes: ByteArray): ReceiptParseResult = withContext(Dispatchers.IO) {
@@ -151,18 +186,11 @@ class GeminiClient(
             )
         )
 
-        val url = "https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent?key=$apiKey"
-        val body = json.encodeToString(request)
-            .toRequestBody("application/json".toMediaType())
-
-        val req = Request.Builder().url(url).post(body).build()
-        http.newCall(req).execute().use { resp ->
-            val text = resp.body?.string().orEmpty()
-            if (!resp.isSuccessful) {
-                throw IOException(friendlyGeminiError(resp.code, text))
-            }
-            extractParsedJson(text)
+        val (code, text) = postGeminiRaw(http, apiKey, request)
+        if (code !in 200..299) {
+            throw IOException(friendlyGeminiError(code, text))
         }
+        extractParsedJson(text)
     }
 
     /**
@@ -221,19 +249,15 @@ class GeminiClient(
                     thinkingConfig = ThinkingConfig(thinkingBudget = 0)
                 )
             )
-            val url = "https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent?key=$apiKey"
-            val body = json.encodeToString(request).toRequestBody("application/json".toMediaType())
-            val req = Request.Builder().url(url).post(body).build()
-            fastTextHttp.newCall(req).execute().use { resp ->
-                val text = resp.body?.string().orEmpty()
-                if (!resp.isSuccessful) throw IOException("Gemini ${resp.code}")
-                val raw = extractText(text).trim()
-                val cleaned = raw.removePrefix("```json").removePrefix("```").removeSuffix("```").trim()
-                val obj = json.parseToJsonElement(cleaned).jsonObject
-                val isTx = obj["is_transaction"]?.jsonPrimitive?.content?.trim()?.lowercase()
-                if (isTx == "false" || isTx == "0") {
-                    return@use NotificationAiResult(isTransaction = false, parsed = null)
-                }
+            val (code, text) = postGeminiRaw(fastTextHttp, apiKey, request)
+            if (code !in 200..299) throw IOException("Gemini $code")
+            val raw = extractText(text).trim()
+            val cleaned = raw.removePrefix("```json").removePrefix("```").removeSuffix("```").trim()
+            val obj = json.parseToJsonElement(cleaned).jsonObject
+            val isTx = obj["is_transaction"]?.jsonPrimitive?.content?.trim()?.lowercase()
+            if (isTx == "false" || isTx == "0") {
+                NotificationAiResult(isTransaction = false, parsed = null)
+            } else {
                 val parsed = parseReceiptJsonObject(cleaned)
                 if (parsed.total <= 0.0) {
                     NotificationAiResult(isTransaction = false, parsed = null)
@@ -277,15 +301,10 @@ class GeminiClient(
                         thinkingConfig = ThinkingConfig(thinkingBudget = 0)
                     )
                 )
-                val url = "https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent?key=$apiKey"
-                val body = json.encodeToString(request).toRequestBody("application/json".toMediaType())
-                val req = Request.Builder().url(url).post(body).build()
                 val client = if (fastTimeout) fastTextHttp else http
-                client.newCall(req).execute().use { resp ->
-                    val text = resp.body?.string().orEmpty()
-                    if (!resp.isSuccessful) throw IOException("Gemini ${resp.code}")
-                    extractParsedJson(text)
-                }
+                val (code, text) = postGeminiRaw(client, apiKey, request)
+                if (code !in 200..299) throw IOException("Gemini $code")
+                extractParsedJson(text)
             }.getOrNull()?.let { if (it.total > 0) return@withContext it }
         }
 
@@ -346,14 +365,9 @@ class GeminiClient(
                             thinkingConfig = ThinkingConfig(thinkingBudget = 0)
                         )
                     )
-                    val url = "https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent?key=$apiKey"
-                    val body = json.encodeToString(request).toRequestBody("application/json".toMediaType())
-                    val req = Request.Builder().url(url).post(body).build()
-                    http.newCall(req).execute().use { resp ->
-                        val text = resp.body?.string().orEmpty()
-                        if (!resp.isSuccessful) throw IOException("Gemini ${resp.code}")
-                        extractParsedJson(text)
-                    }
+                    val (code, text) = postGeminiRaw(http, apiKey, request)
+                    if (code !in 200..299) throw IOException("Gemini $code")
+                    extractParsedJson(text)
                 }.getOrNull()
 
                 if (aiRes != null && (aiRes.total > 0 || aiRes.merchant.isNotBlank())) {
@@ -406,16 +420,11 @@ class GeminiClient(
                     thinkingConfig = ThinkingConfig(thinkingBudget = 0)
                 )
             )
-            val url = "https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent?key=$apiKey"
-            val body = json.encodeToString(request).toRequestBody("application/json".toMediaType())
-            val req = Request.Builder().url(url).post(body).build()
-            http.newCall(req).execute().use { resp ->
-                val text = resp.body?.string().orEmpty()
-                if (!resp.isSuccessful) {
-                    throw IOException("Gemini ${resp.code}: ${text.take(300)}")
-                }
-                extractParsedJson(text)
+            val (code, text) = postGeminiRaw(http, apiKey, request)
+            if (code !in 200..299) {
+                throw IOException(friendlyGeminiError(code, text))
             }
+            extractParsedJson(text)
         }
 
     private fun parseVoiceLocally(
@@ -633,16 +642,11 @@ class GeminiClient(
             )
         )
 
-        val url = "https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent?key=$apiKey"
-        val body = json.encodeToString(request).toRequestBody("application/json".toMediaType())
-        val req = Request.Builder().url(url).post(body).build()
-        http.newCall(req).execute().use { resp ->
-            val text = resp.body?.string().orEmpty()
-            if (!resp.isSuccessful) {
-                throw IOException(friendlyGeminiError(resp.code, text))
-            }
-            extractScannedReceptionRows(text)
+        val (code, text) = postGeminiRaw(http, apiKey, request)
+        if (code !in 200..299) {
+            throw IOException(friendlyGeminiError(code, text))
         }
+        extractScannedReceptionRows(text)
     }
 
     /**
@@ -685,14 +689,9 @@ class GeminiClient(
                         thinkingConfig = ThinkingConfig(thinkingBudget = 0)
                     )
                 )
-                val url = "https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent?key=$apiKey"
-                val body = json.encodeToString(request).toRequestBody("application/json".toMediaType())
-                val req = Request.Builder().url(url).post(body).build()
-                quickHttp.newCall(req).execute().use { resp ->
-                    val text = resp.body?.string().orEmpty()
-                    if (!resp.isSuccessful) throw IOException(friendlyGeminiError(resp.code, text))
-                    parseCategoryIconResponse(cleanName, text, localFallback)
-                }
+                val (code, text) = postGeminiRaw(quickHttp, apiKey, request)
+                if (code !in 200..299) throw IOException(friendlyGeminiError(code, text))
+                parseCategoryIconResponse(cleanName, text, localFallback)
             }.getOrNull()
 
             if (aiResult != null) aiResult to true else localFallback to false
@@ -791,26 +790,21 @@ class GeminiClient(
                 thinkingConfig = ThinkingConfig(thinkingBudget = 0)
             )
         )
-        val url = "https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent?key=$apiKey"
-        val body = json.encodeToString(request).toRequestBody("application/json".toMediaType())
-        val req = Request.Builder().url(url).post(body).build()
-        http.newCall(req).execute().use { resp ->
-            val text = resp.body?.string().orEmpty()
-            if (!resp.isSuccessful) {
-                throw IOException(friendlyGeminiError(resp.code, text))
-            }
-            val root = json.parseToJsonElement(text).jsonObject
-            val reply = root["candidates"]?.jsonArray
-                ?.firstOrNull()?.jsonObject
-                ?.get("content")?.jsonObject
-                ?.get("parts")?.jsonArray
-                ?.firstOrNull()?.jsonObject
-                ?.get("text")?.jsonPrimitive?.content
-                ?.trim()
-                .orEmpty()
-            if (reply.isBlank()) throw IOException("Respons Gemini kosong.")
-            reply
+        val (code, text) = postGeminiRaw(http, apiKey, request)
+        if (code !in 200..299) {
+            throw IOException(friendlyGeminiError(code, text))
         }
+        val root = json.parseToJsonElement(text).jsonObject
+        val reply = root["candidates"]?.jsonArray
+            ?.firstOrNull()?.jsonObject
+            ?.get("content")?.jsonObject
+            ?.get("parts")?.jsonArray
+            ?.firstOrNull()?.jsonObject
+            ?.get("text")?.jsonPrimitive?.content
+            ?.trim()
+            .orEmpty()
+        if (reply.isBlank()) throw IOException("Respons Gemini kosong.")
+        reply
     }
 
     companion object {
@@ -858,18 +852,18 @@ class GeminiClient(
                 thinkingConfig = ThinkingConfig(thinkingBudget = 0)
             )
         )
-        val url = "https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent?key=$clean"
-        val body = json.encodeToString(probeReq).toRequestBody("application/json".toMediaType())
-        val req = Request.Builder().url(url).post(body).build()
 
         runCatching {
-            quickHttp.newCall(req).execute().use { resp ->
-                val text = resp.body?.string().orEmpty()
-                if (resp.isSuccessful) {
-                    GeminiKeyValidationResult.Valid("API Key Gemini valid & aktif ✓")
+            val (code, text) = postGeminiRaw(quickHttp, clean, probeReq)
+            if (code in 200..299) {
+                val label = if (vertexExpressKeys[clean] == true) {
+                    "API Key Gemini (Vertex AI AQ.) valid & aktif ✓"
                 } else {
-                    GeminiApiKeyValidator.classifyHttpError(resp.code, text)
+                    "API Key Gemini valid & aktif ✓"
                 }
+                GeminiKeyValidationResult.Valid(label)
+            } else {
+                GeminiApiKeyValidator.classifyHttpError(code, text)
             }
         }.getOrElse { err ->
             GeminiKeyValidationResult.Invalid(
@@ -885,7 +879,8 @@ sealed class GeminiKeyValidationResult {
 }
 
 object GeminiApiKeyValidator {
-    private val VALID_KEY_REGEX = Regex("""^AIza[0-9A-Za-z_\-]{31,60}$""")
+    private val LEGACY_AIZA_REGEX = Regex("""^AIza[0-9A-Za-z_\-]{31,80}$""")
+    private val NEW_AQ_REGEX = Regex("""^AQ\.[0-9A-Za-z_.\-]{20,250}$""")
 
     fun validateFormat(rawKey: String): GeminiKeyValidationResult {
         val clean = rawKey.trim()
@@ -894,15 +889,22 @@ object GeminiApiKeyValidator {
         }
         if (clean.any { it.isWhitespace() }) {
             return GeminiKeyValidationResult.Invalid(
-                "API Key tidak boleh mengandung spasi atau baris baru. Salin ulang key utuh dari aistudio.google.com/apikey."
+                "API Key tidak boleh mengandung spasi atau baris baru. Salin ulang key utuh dari Google AI Studio."
             )
         }
-        if (!clean.startsWith("AIza")) {
+        if (clean.contains("...")) {
             return GeminiKeyValidationResult.Invalid(
-                "Format API Key Gemini tidak valid — harus diawali \"AIza...\" dari aistudio.google.com/apikey."
+                "API Key masih berupa contoh/placeholder. Salin API Key asli dari aistudio.google.com/apikey."
             )
         }
-        if (!VALID_KEY_REGEX.matches(clean)) {
+        val matchesLegacy = LEGACY_AIZA_REGEX.matches(clean)
+        val matchesAq = NEW_AQ_REGEX.matches(clean)
+        if (!matchesLegacy && !matchesAq) {
+            if (!clean.startsWith("AIza") && !clean.startsWith("AQ.")) {
+                return GeminiKeyValidationResult.Invalid(
+                    "Format API Key Gemini tidak valid — harus diawali \"AIza...\" atau \"AQ....\"."
+                )
+            }
             return GeminiKeyValidationResult.Invalid(
                 "Panjang atau karakter API Key Gemini tidak valid (${clean.length} karakter). Pastikan key disalin utuh."
             )
@@ -917,6 +919,8 @@ object GeminiApiKeyValidator {
                 "API Key Gemini ini diblokir Google karena terdeteksi bocor. Buat API Key baru gratis di aistudio.google.com/apikey."
             lower.contains("api_key_invalid") || lower.contains("api key not valid") || (code == 400 && lower.contains("api key")) ->
                 "API Key Gemini tidak valid. Periksa kembali atau buat kunci baru di aistudio.google.com/apikey."
+            code == 401 ->
+                "API Key tidak terautentikasi (401). Jika key AQ. baru saja dibuat, tunggu ±1 menit hingga aktif lalu coba lagi."
             code == 429 || lower.contains("resource_exhausted") || lower.contains("quota") ->
                 "API Key tidak dapat diverifikasi karena kuota/limit sedang penuh (429). Coba beberapa saat lagi atau gunakan kunci baru."
             code == 403 ->
