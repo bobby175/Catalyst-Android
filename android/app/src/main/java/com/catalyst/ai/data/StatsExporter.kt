@@ -135,6 +135,46 @@ object ExportPdfTheme {
                 ink = ink, muted = muted, border = border, tableHeaderBg = tableHeaderBg,
                 green = green, red = red, donutColors = defaultDonut
             )
+            "neko" -> ExportPdfPalette(
+                primary = rgb(219, 39, 119),
+                secondary = rgb(234, 88, 12),
+                softFill = rgb(255, 247, 237),
+                softInk = rgb(131, 24, 67),
+                ink = ink, muted = muted, border = border, tableHeaderBg = tableHeaderBg,
+                green = green, red = red, donutColors = defaultDonut
+            )
+            "shiba" -> ExportPdfPalette(
+                primary = rgb(217, 119, 6),
+                secondary = rgb(225, 29, 72),
+                softFill = rgb(254, 249, 195),
+                softInk = rgb(120, 53, 15),
+                ink = ink, muted = muted, border = border, tableHeaderBg = tableHeaderBg,
+                green = green, red = red, donutColors = defaultDonut
+            )
+            "sakura" -> ExportPdfPalette(
+                primary = rgb(219, 39, 119),
+                secondary = rgb(147, 51, 234),
+                softFill = rgb(253, 242, 248),
+                softInk = rgb(131, 24, 67),
+                ink = ink, muted = muted, border = border, tableHeaderBg = tableHeaderBg,
+                green = green, red = red, donutColors = defaultDonut
+            )
+            "astronaut" -> ExportPdfPalette(
+                primary = rgb(67, 56, 202),
+                secondary = rgb(8, 145, 178),
+                softFill = rgb(238, 242, 255),
+                softInk = rgb(30, 27, 75),
+                ink = ink, muted = muted, border = border, tableHeaderBg = tableHeaderBg,
+                green = green, red = red, donutColors = defaultDonut
+            )
+            "aquarium" -> ExportPdfPalette(
+                primary = rgb(2, 132, 199),
+                secondary = rgb(13, 148, 136),
+                softFill = rgb(240, 249, 255),
+                softInk = rgb(12, 74, 110),
+                ink = ink, muted = muted, border = border, tableHeaderBg = tableHeaderBg,
+                green = green, red = red, donutColors = defaultDonut
+            )
             else -> ExportPdfPalette(
                 primary = rgb(201, 54, 122),
                 secondary = rgb(111, 91, 234),

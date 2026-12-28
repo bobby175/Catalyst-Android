@@ -365,10 +365,15 @@ class BigUpdateV390Test {
     }
 
     @Test
-    fun `AppColorTheme exposes 6 distinct curated palettes with valid gradients and safe fallback`() {
-        assertEquals(6, AppColorTheme.entries.size)
+    fun `AppColorTheme exposes 11 distinct curated palettes (5 animated + 6 classic) with valid gradients and safe fallback`() {
+        assertEquals(11, AppColorTheme.entries.size)
+        assertEquals(5, AppColorTheme.animatedThemes.size)
+        assertEquals(6, AppColorTheme.classicThemes.size)
         val ids = AppColorTheme.entries.map { it.id }.toSet()
-        assertEquals(setOf("berry", "ocean", "emerald", "sunset", "royal", "obsidian"), ids)
+        assertEquals(
+            setOf("berry", "ocean", "emerald", "sunset", "royal", "obsidian", "neko", "shiba", "sakura", "astronaut", "aquarium"),
+            ids
+        )
         AppColorTheme.entries.forEach { pal ->
             assertEquals(3, pal.lightGradient.size)
             assertEquals(3, pal.darkGradient.size)

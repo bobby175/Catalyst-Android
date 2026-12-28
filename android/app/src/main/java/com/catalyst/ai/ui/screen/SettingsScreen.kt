@@ -3002,101 +3002,95 @@ private fun ThemeSectionContent(
     currentPalette: String = "berry",
     onChangePalette: (String) -> Unit = {}
 ) {
-    Text(
-        "Tampilan",
-        style = MaterialTheme.typography.titleSmall,
-        fontWeight = FontWeight.SemiBold
-    )
-    Spacer(Modifier.height(8.dp))
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(8.dp)
-    ) {
-        ThemeOption("system", current, onChange, "Sistem", Modifier.weight(1f))
-        ThemeOption("light", current, onChange, "Terang", Modifier.weight(1f))
-        ThemeOption("dark", current, onChange, "Gelap", Modifier.weight(1f))
-    }
-    Spacer(Modifier.height(14.dp))
-    Text(
-        "Tema Warna",
-        style = MaterialTheme.typography.labelMedium,
-        fontWeight = FontWeight.SemiBold,
-        color = MaterialTheme.colorScheme.onSurfaceVariant
-    )
-    Spacer(Modifier.height(8.dp))
+    var showThemeGallery by remember { mutableStateOf(false) }
     val activePalette = com.catalyst.ai.ui.theme.AppColorTheme.fromId(currentPalette)
-    val rows = com.catalyst.ai.ui.theme.AppColorTheme.entries.chunked(2)
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        rows.forEach { pair ->
+    val modeLabel = com.catalyst.ai.ui.components.themeModeLabel(current)
+
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable { showThemeGallery = true }
+            .padding(vertical = 8.dp)
+    ) {
+        Box(
+            modifier = Modifier
+                .size(38.dp)
+                .clip(RoundedCornerShape(12.dp))
+                .background(Brush.linearGradient(activePalette.lightGradient)),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                text = if (activePalette.animated) activePalette.emoji else "🎨",
+                fontSize = 18.sp
+            )
+        }
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f)) {
             Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                pair.forEach { pal ->
-                    val selected = pal == activePalette
-                    Surface(
-                        onClick = { onChangePalette(pal.id) },
-                        modifier = Modifier.weight(1f),
-                        shape = RoundedCornerShape(16.dp),
-                        color = if (selected) {
-                            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
-                        } else {
-                            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
-                        },
-                        border = BorderStroke(
-                            width = if (selected) 1.75.dp else 1.dp,
-                            color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)
-                        )
+                Text(
+                    "Tema & Animasi",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold
+                )
+                if (activePalette.animated) {
+                    Box(
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .background(MaterialTheme.colorScheme.primaryContainer)
+                            .padding(horizontal = 6.dp, vertical = 1.dp)
                     ) {
-                        Column(modifier = Modifier.padding(10.dp)) {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(26.dp)
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .background(Brush.horizontalGradient(pal.lightGradient)),
-                                contentAlignment = Alignment.CenterEnd
-                            ) {
-                                if (selected) {
-                                    Box(
-                                        modifier = Modifier
-                                            .padding(end = 6.dp)
-                                            .size(18.dp)
-                                            .clip(CircleShape)
-                                            .background(Color.White.copy(alpha = 0.92f)),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Icon(
-                                            Icons.Default.Check,
-                                            contentDescription = "Aktif",
-                                            tint = pal.lightGradient.first(),
-                                            modifier = Modifier.size(13.dp)
-                                        )
-                                    }
-                                }
-                            }
-                            Spacer(Modifier.height(7.dp))
-                            Text(
-                                text = pal.label,
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onSurface,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Text(
-                                text = pal.subtitle,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
+                        Text(
+                            "Animasi",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer
+                        )
                     }
                 }
-                if (pair.size == 1) Spacer(Modifier.weight(1f))
             }
+            Text(
+                text = "${activePalette.label} · $modeLabel",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
         }
+        Box(
+            modifier = Modifier
+                .clip(CircleShape)
+                .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f))
+                .padding(horizontal = 8.dp, vertical = 3.dp)
+        ) {
+            Text(
+                text = "${com.catalyst.ai.ui.theme.AppColorTheme.entries.size} Tema",
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+        Spacer(Modifier.width(4.dp))
+        Icon(
+            Icons.Default.KeyboardArrowRight,
+            contentDescription = "Buka Galeri Tema",
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.size(20.dp)
+        )
+    }
+
+    if (showThemeGallery) {
+        com.catalyst.ai.ui.components.ThemeGallerySheet(
+            currentThemeMode = current,
+            currentPaletteId = currentPalette,
+            onChangeThemeMode = onChange,
+            onChangePalette = onChangePalette,
+            onDismiss = { showThemeGallery = false }
+        )
     }
 }
 
