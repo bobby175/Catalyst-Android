@@ -24,8 +24,8 @@ android {
         applicationId = "com.catalyst.allinone"
         minSdk = 24
         targetSdk = 36
-        versionCode = 32
-        versionName = "3.9.6"
+        versionCode = 33
+        versionName = "3.9.7"
 
         // KEAMANAN: Jangan pernah memasukkan GEMINI_API_KEY / WEBHOOK_URL / WEBHOOK_SECRET ke BuildConfig
         // agar kredensial pribadi tidak pernah tertanam di dalam classes.dex APK yang dipublikasikan.

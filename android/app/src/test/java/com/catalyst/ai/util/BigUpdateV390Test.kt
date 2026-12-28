@@ -492,4 +492,53 @@ class BigUpdateV390Test {
         assertEquals(aiDraft.bgHex, saved.bgHex)
         assertEquals(aiDraft.emoji, saved.emoji)
     }
+
+    @Test
+    fun `XlsxWriter generates valid multi-sheet OOXML zip with formulas and XML escaping`() {
+        val bytes = XlsxWriter.toByteArray(
+            listOf(
+                XlsxWriter.Sheet(
+                    name = "Ringkasan",
+                    rows = listOf(
+                        listOf(
+                            XlsxWriter.Cell.Text("CATALYST & Laporan <2026>", XlsxWriter.CellStyle.HEADER),
+                            XlsxWriter.Cell.Num(30532527.0, XlsxWriter.CellStyle.NUMBER_BOLD),
+                            XlsxWriter.Cell.Formula("SUM(B1:B1)", XlsxWriter.CellStyle.TOTAL_NUMBER)
+                        )
+                    )
+                ),
+                XlsxWriter.Sheet(
+                    name = "Transaksi:2026/12",
+                    rows = listOf(
+                        listOf(XlsxWriter.Cell.Text("Kopi & Susu", XlsxWriter.CellStyle.NORMAL))
+                    ),
+                    freezeTopRow = true
+                )
+            )
+        )
+        assertTrue(bytes.size > 300)
+        val entries = mutableMapOf<String, String>()
+        java.util.zip.ZipInputStream(java.io.ByteArrayInputStream(bytes)).use { zis ->
+            var entry = zis.nextEntry
+            while (entry != null) {
+                entries[entry.name] = zis.readBytes().toString(Charsets.UTF_8)
+                entry = zis.nextEntry
+            }
+        }
+        assertTrue(entries.containsKey("[Content_Types].xml"))
+        assertTrue(entries.containsKey("xl/workbook.xml"))
+        assertTrue(entries.containsKey("xl/styles.xml"))
+        assertTrue(entries.containsKey("xl/worksheets/sheet1.xml"))
+        assertTrue(entries.containsKey("xl/worksheets/sheet2.xml"))
+        assertTrue(entries["xl/worksheets/sheet1.xml"]!!.contains("CATALYST &amp; Laporan &lt;2026&gt;"))
+        assertTrue(entries["xl/worksheets/sheet1.xml"]!!.contains("<f>SUM(B1:B1)</f>"))
+        assertTrue(entries["xl/worksheets/sheet2.xml"]!!.contains("state=\"frozen\""))
+        assertEquals("Transaksi 2026 12", XlsxWriter.sanitizeSheetName("Transaksi:2026/12"))
+    }
+
+    @Test
+    fun `ExportPdfTheme formats document number cleanly`() {
+        assertEquals("CAT-FIN-202612", com.catalyst.ai.data.ExportPdfTheme.formatDocNumber("FIN", "2026-12"))
+        assertEquals("CAT-BIZ-202611", com.catalyst.ai.data.ExportPdfTheme.formatDocNumber("BIZ", "2026-11"))
+    }
 }

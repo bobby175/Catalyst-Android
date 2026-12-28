@@ -73,6 +73,7 @@ import com.catalyst.ai.CatalystApp
 import com.catalyst.ai.data.TransactionEntity
 import com.catalyst.ai.ui.HistoryViewModel
 import com.catalyst.ai.ui.StatsState
+import com.catalyst.ai.ui.components.ExportReportSheet
 import com.catalyst.ai.ui.TransactionSort
 import com.catalyst.ai.ui.styleForAccount
 import com.catalyst.ai.ui.CategoryIcon
@@ -184,54 +185,11 @@ fun HistoryScreen(
                         }
                     },
                     actions = {
-                        Box {
-                            IconButton(
-                                onClick = { downloadMenuOpen = true },
-                                enabled = monthTxs.isNotEmpty()
-                            ) {
-                                Icon(Icons.Default.Download, contentDescription = "Download laporan")
-                            }
-                            DropdownMenu(
-                                expanded = downloadMenuOpen,
-                                onDismissRequest = { downloadMenuOpen = false }
-                            ) {
-                                DropdownMenuItem(
-                                    text = { Text("Laporan PDF") },
-                                    leadingIcon = { Icon(Icons.Filled.PictureAsPdf, contentDescription = null) },
-                                    onClick = {
-                                        downloadMenuOpen = false
-                                        val intent = app.container.statsExporter.exportPdf(
-                                            StatsState(
-                                                ym = month,
-                                                monthLabel = monthLabel(month),
-                                                totalIncome = summary.income,
-                                                totalExpense = summary.expense,
-                                                totalTransactions = monthTxs.size,
-                                                transactions = monthTxs
-                                            )
-                                        )
-                                        ctx.startActivity(intent)
-                                    }
-                                )
-                                DropdownMenuItem(
-                                    text = { Text("Laporan CSV") },
-                                    leadingIcon = { Icon(Icons.Filled.Description, contentDescription = null) },
-                                    onClick = {
-                                        downloadMenuOpen = false
-                                        val intent = app.container.statsExporter.exportCsv(
-                                            StatsState(
-                                                ym = month,
-                                                monthLabel = monthLabel(month),
-                                                totalIncome = summary.income,
-                                                totalExpense = summary.expense,
-                                                totalTransactions = monthTxs.size,
-                                                transactions = monthTxs
-                                            )
-                                        )
-                                        ctx.startActivity(intent)
-                                    }
-                                )
-                            }
+                        IconButton(
+                            onClick = { downloadMenuOpen = true },
+                            enabled = monthTxs.isNotEmpty()
+                        ) {
+                            Icon(Icons.Default.Download, contentDescription = "Download laporan")
                         }
                     },
                     colors = TopAppBarDefaults.centerAlignedTopAppBarColors(
@@ -406,6 +364,29 @@ fun HistoryScreen(
                 detailTx = null
                 onEditTransaction(tx.id)
             }
+        )
+    }
+
+    if (downloadMenuOpen) {
+        val exportState = StatsState(
+            ym = month,
+            monthLabel = monthLabel(month),
+            totalIncome = summary.income,
+            totalExpense = summary.expense,
+            totalTransactions = monthTxs.size,
+            transactions = monthTxs
+        )
+        ExportReportSheet(
+            title = "Ekspor Riwayat ${monthLabel(month)}",
+            subtitle = "${monthTxs.size} transaksi · PDF Private Banking, Excel (.xlsx), atau CSV",
+            initialOptions = app.container.statsExporter.loadSavedOptions(),
+            onExportPdf = { opts ->
+                app.container.statsExporter.saveOptions(opts)
+                ctx.startActivity(app.container.statsExporter.exportPdf(exportState, opts))
+            },
+            onExportXlsx = { ctx.startActivity(app.container.statsExporter.exportXlsx(exportState)) },
+            onExportCsv = { ctx.startActivity(app.container.statsExporter.exportCsv(exportState)) },
+            onDismiss = { downloadMenuOpen = false }
         )
     }
 }

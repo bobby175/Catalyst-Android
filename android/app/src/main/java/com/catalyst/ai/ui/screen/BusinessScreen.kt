@@ -106,6 +106,7 @@ import com.catalyst.ai.data.BusinessTxType
 import com.catalyst.ai.ui.BusinessTab
 import com.catalyst.ai.ui.BusinessUiState
 import com.catalyst.ai.ui.BusinessViewModel
+import com.catalyst.ai.ui.components.ExportReportSheet
 import com.catalyst.ai.ui.CatalystSnackbarHost
 import com.catalyst.ai.ui.SettingsViewModel
 import com.catalyst.ai.ui.theme.Amber500
@@ -146,6 +147,7 @@ fun BusinessScreen(
     val snackbarHostState = remember { SnackbarHostState() }
 
     var showLinkConfigSheet by remember { mutableStateOf(false) }
+    var showExportSheet by remember { mutableStateOf(false) }
     var showFormSheet by remember { mutableStateOf(false) }
     var editingTx by remember { mutableStateOf<BusinessTransactionEntity?>(null) }
     var detailTx by remember { mutableStateOf<BusinessTransactionEntity?>(null) }
@@ -303,12 +305,11 @@ fun BusinessScreen(
                 item(key = "biz-export-card") {
                     BusinessExportCard(
                         monthLabel = ui.summary.monthLabel,
-                        onExportCsv = {
-                            runCatching { ctx.startActivity(vm.exportCsv()) }
+                        onOpenExport = { showExportSheet = true },
+                        onExportXlsx = {
+                            runCatching { ctx.startActivity(vm.exportXlsx()) }
                         },
-                        onExportPdf = {
-                            runCatching { ctx.startActivity(vm.exportPdf()) }
-                        }
+                        onExportPdf = { showExportSheet = true }
                     )
                 }
             }
@@ -327,6 +328,18 @@ fun BusinessScreen(
                 showLinkConfigSheet = false
                 vm.refreshFromCloud(silent = true)
             }
+        )
+    }
+
+    if (showExportSheet) {
+        ExportReportSheet(
+            title = "Ekspor Laporan Bisnis ${ui.summary.monthLabel}",
+            subtitle = "${ui.monthTransactions.size} transaksi usaha · Laba Rugi PDF, Excel (.xlsx), atau CSV",
+            initialOptions = vm.loadExportOptions(),
+            onExportPdf = { opts -> runCatching { ctx.startActivity(vm.exportPdf(opts)) } },
+            onExportXlsx = { runCatching { ctx.startActivity(vm.exportXlsx()) } },
+            onExportCsv = { runCatching { ctx.startActivity(vm.exportCsv()) } },
+            onDismiss = { showExportSheet = false }
         )
     }
 
@@ -1268,7 +1281,8 @@ private fun BusinessBreakdownCard(
 @Composable
 private fun BusinessExportCard(
     monthLabel: String,
-    onExportCsv: () -> Unit,
+    onOpenExport: () -> Unit,
+    onExportXlsx: () -> Unit,
     onExportPdf: () -> Unit
 ) {
     Card(
@@ -1289,7 +1303,7 @@ private fun BusinessExportCard(
                 fontWeight = FontWeight.ExtraBold
             )
             Text(
-                "Unduh atau bagikan rekap laba rugi & transaksi usaha $monthLabel dalam format PDF atau CSV Excel.",
+                "Unduh atau bagikan rekap laba rugi & transaksi usaha $monthLabel dalam format PDF Resmi, Excel (.xlsx), atau CSV.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -1298,13 +1312,13 @@ private fun BusinessExportCard(
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 OutlinedButton(
-                    onClick = onExportCsv,
+                    onClick = onExportXlsx,
                     modifier = Modifier.weight(1f),
                     shape = RoundedCornerShape(14.dp)
                 ) {
                     Icon(Icons.Default.Download, null, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(6.dp))
-                    Text("CSV Excel", fontWeight = FontWeight.Bold)
+                    Text("Excel (.xlsx)", fontWeight = FontWeight.Bold)
                 }
                 Button(
                     onClick = onExportPdf,
@@ -1313,7 +1327,7 @@ private fun BusinessExportCard(
                 ) {
                     Icon(Icons.Default.PictureAsPdf, null, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(6.dp))
-                    Text("Unduh PDF", fontWeight = FontWeight.Bold)
+                    Text("Ekspor PDF", fontWeight = FontWeight.Bold)
                 }
             }
         }

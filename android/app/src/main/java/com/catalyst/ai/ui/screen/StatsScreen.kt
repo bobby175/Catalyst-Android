@@ -87,6 +87,7 @@ import com.catalyst.ai.data.BudgetView
 import com.catalyst.ai.data.GoalStatus
 import com.catalyst.ai.data.GoalView
 import com.catalyst.ai.data.StatsPreferences
+import com.catalyst.ai.ui.components.ExportReportSheet
 import com.catalyst.ai.ui.CategoryCompareItem
 import com.catalyst.ai.ui.CategorySlice
 import com.catalyst.ai.ui.ChartGranularity
@@ -149,6 +150,7 @@ fun StatsScreen(
     val app = ctx.applicationContext as CatalystApp
 
     var showConfigSheet by remember { mutableStateOf(false) }
+    var showExportSheet by remember { mutableStateOf(false) }
     var selectedTab by remember { mutableIntStateOf(0) }
     var categoryExpenseMode by remember { mutableStateOf(true) }
     var selectedHeatDay by remember(state.ym) { mutableStateOf<DailyBucket?>(null) }
@@ -176,8 +178,7 @@ fun StatsScreen(
                 onPrev = vm::prevMonth,
                 onNext = vm::nextMonth,
                 onOpenConfig = { showConfigSheet = true },
-                onExportPdf = { ctx.startActivity(app.container.statsExporter.exportPdf(state)) },
-                onExportCsv = { ctx.startActivity(app.container.statsExporter.exportCsv(state)) }
+                onOpenExport = { showExportSheet = true }
             )
         }
 
@@ -283,7 +284,9 @@ fun StatsScreen(
                     )
                     "export" -> ExportReportCard(
                         hasData = state.totalTransactions > 0,
-                        onPdf = { ctx.startActivity(app.container.statsExporter.exportPdf(state)) },
+                        onOpenExport = { showExportSheet = true },
+                        onPdf = { showExportSheet = true },
+                        onXlsx = { ctx.startActivity(app.container.statsExporter.exportXlsx(state)) },
                         onCsv = { ctx.startActivity(app.container.statsExporter.exportCsv(state)) }
                     )
                 }
@@ -300,6 +303,21 @@ fun StatsScreen(
             onReset = vm::resetStatsPrefs
         )
     }
+
+    if (showExportSheet) {
+        ExportReportSheet(
+            title = "Ekspor Laporan ${state.monthLabel}",
+            subtitle = "${state.totalTransactions} transaksi · PDF Private Banking, Excel (.xlsx), atau CSV",
+            initialOptions = app.container.statsExporter.loadSavedOptions(),
+            onExportPdf = { opts ->
+                app.container.statsExporter.saveOptions(opts)
+                ctx.startActivity(app.container.statsExporter.exportPdf(state, opts))
+            },
+            onExportXlsx = { ctx.startActivity(app.container.statsExporter.exportXlsx(state)) },
+            onExportCsv = { ctx.startActivity(app.container.statsExporter.exportCsv(state)) },
+            onDismiss = { showExportSheet = false }
+        )
+    }
 }
 
 @Composable
@@ -310,11 +328,9 @@ private fun StatsHero(
     onPrev: () -> Unit,
     onNext: () -> Unit,
     onOpenConfig: () -> Unit,
-    onExportPdf: () -> Unit,
-    onExportCsv: () -> Unit
+    onOpenExport: () -> Unit
 ) {
     val statusBars = WindowInsets.statusBars.asPaddingValues()
-    var exportMenuOpen by remember { mutableStateOf(false) }
     val net = state.totalIncome - state.totalExpense
 
     Box(
@@ -337,34 +353,17 @@ private fun StatsHero(
                     fontWeight = FontWeight.ExtraBold,
                     modifier = Modifier.weight(1f)
                 )
-                Box {
-                    IconButton(
-                        onClick = { exportMenuOpen = true },
-                        enabled = state.totalTransactions > 0,
-                        modifier = Modifier.size(36.dp)
-                    ) {
-                        Icon(
-                            Icons.Default.Download,
-                            contentDescription = "Ekspor laporan",
-                            tint = Color.White,
-                            modifier = Modifier.size(20.dp)
-                        )
-                    }
-                    DropdownMenu(
-                        expanded = exportMenuOpen,
-                        onDismissRequest = { exportMenuOpen = false }
-                    ) {
-                        DropdownMenuItem(
-                            text = { Text("Laporan PDF") },
-                            leadingIcon = { Icon(Icons.Filled.PictureAsPdf, null) },
-                            onClick = { exportMenuOpen = false; onExportPdf() }
-                        )
-                        DropdownMenuItem(
-                            text = { Text("Laporan CSV") },
-                            leadingIcon = { Icon(Icons.Filled.Description, null) },
-                            onClick = { exportMenuOpen = false; onExportCsv() }
-                        )
-                    }
+                IconButton(
+                    onClick = onOpenExport,
+                    enabled = state.totalTransactions > 0,
+                    modifier = Modifier.size(36.dp)
+                ) {
+                    Icon(
+                        Icons.Default.Download,
+                        contentDescription = "Ekspor laporan",
+                        tint = Color.White,
+                        modifier = Modifier.size(20.dp)
+                    )
                 }
                 Spacer(Modifier.width(4.dp))
                 IconButton(
@@ -1384,7 +1383,9 @@ private fun ProgressSummaryCard(
 @Composable
 private fun ExportReportCard(
     hasData: Boolean,
+    onOpenExport: () -> Unit,
     onPdf: () -> Unit,
+    onXlsx: () -> Unit,
     onCsv: () -> Unit
 ) {
     ChartCard {
@@ -1404,9 +1405,19 @@ private fun ExportReportCard(
                 shape = CircleShape,
                 modifier = Modifier.weight(1f)
             ) {
-                Icon(Icons.Filled.PictureAsPdf, null, modifier = Modifier.size(17.dp))
-                Spacer(Modifier.width(6.dp))
+                Icon(Icons.Filled.PictureAsPdf, null, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(5.dp))
                 Text("PDF", fontWeight = FontWeight.Bold)
+            }
+            OutlinedButton(
+                onClick = onXlsx,
+                enabled = hasData,
+                shape = CircleShape,
+                modifier = Modifier.weight(1f)
+            ) {
+                Icon(Icons.Filled.Download, null, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(5.dp))
+                Text("Excel", fontWeight = FontWeight.Bold)
             }
             OutlinedButton(
                 onClick = onCsv,
@@ -1414,14 +1425,14 @@ private fun ExportReportCard(
                 shape = CircleShape,
                 modifier = Modifier.weight(1f)
             ) {
-                Icon(Icons.Filled.Description, null, modifier = Modifier.size(17.dp))
-                Spacer(Modifier.width(6.dp))
+                Icon(Icons.Filled.Description, null, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(5.dp))
                 Text("CSV", fontWeight = FontWeight.Bold)
             }
         }
         Spacer(Modifier.height(6.dp))
         Text(
-            "CSV siap untuk Excel/Sheets. PDF berisi ringkasan, grafik kategori, & daftar transaksi.",
+            "PDF bergaya Private Banking (bisa Hemat Tinta & 1 Halaman). Excel (.xlsx) multi-sheet siap buka.",
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )

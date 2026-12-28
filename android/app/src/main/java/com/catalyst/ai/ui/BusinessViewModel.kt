@@ -208,14 +208,22 @@ class BusinessViewModel(
         }
     }
 
+    fun loadExportOptions(): com.catalyst.ai.data.ExportOptions = exporter.loadSavedOptions()
+
     fun exportCsv(): Intent {
         val s = uiState.value
         return exporter.exportBusinessCsv(s.summary, s.monthTransactions)
     }
 
-    fun exportPdf(): Intent {
+    fun exportXlsx(): Intent {
         val s = uiState.value
-        return exporter.exportBusinessPdf(s.summary, s.monthTransactions)
+        return exporter.exportBusinessXlsx(s.summary, s.monthTransactions)
+    }
+
+    fun exportPdf(options: com.catalyst.ai.data.ExportOptions? = null): Intent {
+        val s = uiState.value
+        options?.let { exporter.saveOptions(it) }
+        return exporter.exportBusinessPdf(s.summary, s.monthTransactions, options)
     }
 
     private data class FilterParams(

@@ -78,6 +78,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.catalyst.ai.CatalystApp
+import com.catalyst.ai.ui.components.ExportReportSheet
 import com.catalyst.ai.data.GiftType
 import com.catalyst.ai.data.ReceptionEnvelopeEntity
 import com.catalyst.ai.data.ReceptionGiftEntity
@@ -192,24 +193,8 @@ fun ReceptionScreen(
                     vm.initScanTarget(state.tab == ReceptionTab.OUT)
                     showScanBookDialog = true
                 },
-                onExportPdf = {
-                    exportMenuOpen = false
-                    val intent = if (state.tab == ReceptionTab.IN) {
-                        app.container.statsExporter.exportEnvelopesPdf(state.allItems)
-                    } else {
-                        app.container.statsExporter.exportGiftsPdf(state.allGifts)
-                    }
-                    ctx.startActivity(intent)
-                },
-                onExportCsv = {
-                    exportMenuOpen = false
-                    val intent = if (state.tab == ReceptionTab.IN) {
-                        app.container.statsExporter.exportEnvelopesCsv(state.allItems)
-                    } else {
-                        app.container.statsExporter.exportGiftsCsv(state.allGifts)
-                    }
-                    ctx.startActivity(intent)
-                },
+                onExportPdf = { exportMenuOpen = true },
+                onExportCsv = { exportMenuOpen = true },
                 onToggleHide = vm::toggleHideBalance,
                 onSync = vm::syncNow,
                 onOpenSettings = { showLinkSettingsSheet = true },
@@ -373,6 +358,41 @@ fun ReceptionScreen(
     }
 
     // ---------- Sheets Amplop Masuk ----------
+
+    if (exportMenuOpen) {
+        val isInTab = state.tab == ReceptionTab.IN
+        ExportReportSheet(
+            title = if (isInTab) "Ekspor Rekap Amplop Masuk" else "Ekspor Rekap Kasih Kado",
+            subtitle = if (isInTab) "${state.allItems.size} tamu · PDF Buku Tamu, Excel (.xlsx), atau CSV" else "${state.allGifts.size} catatan · PDF, Excel (.xlsx), atau CSV",
+            initialOptions = app.container.statsExporter.loadSavedOptions(),
+            onExportPdf = { opts ->
+                app.container.statsExporter.saveOptions(opts)
+                val intent = if (isInTab) {
+                    app.container.statsExporter.exportEnvelopesPdf(state.allItems, opts)
+                } else {
+                    app.container.statsExporter.exportGiftsPdf(state.allGifts, opts)
+                }
+                ctx.startActivity(intent)
+            },
+            onExportXlsx = {
+                val intent = if (isInTab) {
+                    app.container.statsExporter.exportEnvelopesXlsx(state.allItems)
+                } else {
+                    app.container.statsExporter.exportGiftsXlsx(state.allGifts)
+                }
+                ctx.startActivity(intent)
+            },
+            onExportCsv = {
+                val intent = if (isInTab) {
+                    app.container.statsExporter.exportEnvelopesCsv(state.allItems)
+                } else {
+                    app.container.statsExporter.exportGiftsCsv(state.allGifts)
+                }
+                ctx.startActivity(intent)
+            },
+            onDismiss = { exportMenuOpen = false }
+        )
+    }
 
     if (showAddEnvelopeSheet) {
         EnvelopeFormSheet(
@@ -667,26 +687,12 @@ private fun ReceptionHero(
                         }
                     }
                 }
-                Box {
-                    IconButton(
-                        onClick = { onExportMenuChange(true) },
-                        enabled = totalCount > 0,
-                        modifier = Modifier.size(34.dp)
-                    ) {
-                        Icon(Icons.Default.Download, contentDescription = "Ekspor", tint = Color.White, modifier = Modifier.size(19.dp))
-                    }
-                    DropdownMenu(expanded = exportMenuOpen, onDismissRequest = { onExportMenuChange(false) }) {
-                        DropdownMenuItem(
-                            text = { Text("Rekap PDF") },
-                            leadingIcon = { Icon(Icons.Filled.PictureAsPdf, null) },
-                            onClick = onExportPdf
-                        )
-                        DropdownMenuItem(
-                            text = { Text("Rekap CSV / Excel") },
-                            leadingIcon = { Icon(Icons.Filled.Description, null) },
-                            onClick = onExportCsv
-                        )
-                    }
+                IconButton(
+                    onClick = { onExportMenuChange(true) },
+                    enabled = totalCount > 0,
+                    modifier = Modifier.size(34.dp)
+                ) {
+                    Icon(Icons.Default.Download, contentDescription = "Ekspor", tint = Color.White, modifier = Modifier.size(19.dp))
                 }
                 if (!isReceptionMode) {
                     IconButton(onClick = onOpenSettings, modifier = Modifier.size(34.dp)) {

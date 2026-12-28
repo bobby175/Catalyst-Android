@@ -132,7 +132,7 @@ class DefaultAppContainer(context: Context) : AppContainer {
 
     override val configShareManager: ConfigShareManager = ConfigShareManager(context, settingsRepository)
 
-    override val statsExporter: StatsExporter = StatsExporter(context)
+    override val statsExporter: StatsExporter = StatsExporter(context, settingsRepository)
 
     override val webhookClient: WebhookClient = WebhookClient(
         http = http,
