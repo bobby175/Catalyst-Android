@@ -39,6 +39,8 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -92,21 +94,19 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import com.catalyst.ai.data.ReceiptParseResult
 import com.catalyst.ai.ui.AccountLogoBadge
+import com.catalyst.ai.ui.CustomCategoryRegistry
 import com.catalyst.ai.ui.VoiceViewModel
+import com.catalyst.ai.ui.rememberCategoryOptions
 import com.catalyst.ai.ui.styleForAccount
 import com.catalyst.ai.ui.CategoryIcon
 import com.catalyst.ai.ui.styleForCategory
-import com.catalyst.ai.ui.theme.Berry100
-import com.catalyst.ai.ui.theme.Berry50
-import com.catalyst.ai.ui.theme.Berry500
 import com.catalyst.ai.ui.theme.Emerald100
 import com.catalyst.ai.ui.theme.Emerald700
-import com.catalyst.ai.ui.theme.Lavender100
-import com.catalyst.ai.ui.theme.Orchid500
-import com.catalyst.ai.ui.theme.Periwinkle500
+import com.catalyst.ai.ui.theme.LocalBrandGradient
 import com.catalyst.ai.ui.theme.Rose100
 import com.catalyst.ai.ui.theme.Rose600
 import com.catalyst.ai.ui.theme.Rose700
+import com.catalyst.ai.util.VoiceCategoryMatcher
 import com.catalyst.ai.util.formatRupiah
 import com.catalyst.ai.util.formatTanggalReadable
 import java.io.File
@@ -128,6 +128,11 @@ fun VoiceScreen(
     val ctx = LocalContext.current
     val state by vm.state.collectAsState()
     val transcript by vm.transcript.collectAsState()
+    val customCategories by CustomCategoryRegistry.flow.collectAsState()
+    val allCategories = rememberCategoryOptions()
+    val samplePrompts = remember(customCategories) {
+        VoiceCategoryMatcher.buildVoiceSamplePrompts(customCategories)
+    }
 
     val sttAvailable = remember { SpeechRecognizer.isRecognitionAvailable(ctx) }
     var recognizer by remember { mutableStateOf<SpeechRecognizer?>(null) }
@@ -319,6 +324,9 @@ fun VoiceScreen(
                         transcript = s.transcript,
                         result = s.result,
                         usedGemini = s.usedGemini,
+                        allCategories = allCategories,
+                        customCategoryNames = customCategories.map { it.name }.toSet(),
+                        onSelectCategory = vm::selectPreviewCategory,
                         onSaveDirect = { vm.saveDirectly(s.result) },
                         onEditFull = { onEditFull(s.parsedJson) },
                         onRetry = { vm.reset() }
@@ -375,6 +383,57 @@ fun VoiceScreen(
                         onProcess = { vm.analyzeText(transcript) }
                     )
 
+                    if (customCategories.isNotEmpty()) {
+                        Column(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                "Kategori kustom aktif (sebutkan langsung saat bicara):",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                items(customCategories, key = { it.name }) { cat ->
+                                    val st = styleForCategory(cat.name)
+                                    Surface(
+                                        onClick = {
+                                            if (!isProcessing) {
+                                                val cur = transcript.trim()
+                                                val next = if (cur.isBlank()) {
+                                                    "Bayar ${cat.name} "
+                                                } else if (cur.contains(cat.name, ignoreCase = true)) {
+                                                    cur
+                                                } else {
+                                                    "$cur kategori ${cat.name}"
+                                                }
+                                                vm.updateTranscript(next)
+                                            }
+                                        },
+                                        shape = CircleShape,
+                                        color = st.background.copy(alpha = 0.65f),
+                                        border = BorderStroke(1.dp, st.tint.copy(alpha = 0.35f))
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            CategoryIcon(st, tint = st.tint, modifier = Modifier.size(14.dp))
+                                            Spacer(Modifier.width(5.dp))
+                                            Text(
+                                                cat.name,
+                                                style = MaterialTheme.typography.labelMedium,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = st.tint
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
                     Column(
                         modifier = Modifier.fillMaxWidth(),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -389,7 +448,7 @@ fun VoiceScreen(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                             verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            SAMPLE_VOICE_PROMPTS.forEach { sample ->
+                            samplePrompts.forEach { sample ->
                                 Surface(
                                     onClick = { if (!isProcessing) vm.analyzeText(sample) },
                                     shape = CircleShape,
@@ -459,10 +518,13 @@ private fun VoiceMicStage(
         label = "rmsScale"
     )
 
+    val brandGrad = LocalBrandGradient.current
+    val primaryCol = MaterialTheme.colorScheme.primary
+    val secondaryCol = MaterialTheme.colorScheme.secondary
     val stageBg = if (isListening) {
-        Brush.verticalGradient(listOf(Berry100.copy(alpha = 0.72f), Lavender100.copy(alpha = 0.65f)))
+        Brush.verticalGradient(listOf(primaryCol.copy(alpha = 0.18f), secondaryCol.copy(alpha = 0.14f)))
     } else {
-        Brush.verticalGradient(listOf(Berry50, Lavender100.copy(alpha = 0.45f)))
+        Brush.verticalGradient(listOf(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f), MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.32f)))
     }
 
     Surface(
@@ -471,7 +533,7 @@ private fun VoiceMicStage(
         color = Color.Transparent,
         border = BorderStroke(
             1.dp,
-            if (isListening) Berry500.copy(alpha = 0.45f)
+            if (isListening) primaryCol.copy(alpha = 0.48f)
             else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
         )
     ) {
@@ -494,7 +556,7 @@ private fun VoiceMicStage(
                         modifier = Modifier
                             .size(7.dp)
                             .clip(CircleShape)
-                            .background(if (isListening) Rose600 else if (isProcessing) Orchid500 else Emerald700)
+                            .background(if (isListening) Rose600 else if (isProcessing) primaryCol else Emerald700)
                     )
                     Spacer(Modifier.width(6.dp))
                     Text(
@@ -522,21 +584,21 @@ private fun VoiceMicStage(
                             .size(134.dp)
                             .scale(pulse * rmsScale)
                             .clip(CircleShape)
-                            .background(Orchid500.copy(alpha = 0.17f))
+                            .background(secondaryCol.copy(alpha = 0.17f))
                     )
                     Box(
                         modifier = Modifier
                             .size(110.dp)
                             .scale(rmsScale)
                             .clip(CircleShape)
-                            .background(Berry500.copy(alpha = 0.24f))
+                            .background(primaryCol.copy(alpha = 0.24f))
                     )
                 } else {
                     Box(
                         modifier = Modifier
                             .size(114.dp)
                             .clip(CircleShape)
-                            .background(Orchid500.copy(alpha = 0.08f))
+                            .background(primaryCol.copy(alpha = 0.10f))
                     )
                 }
                 Box(
@@ -545,8 +607,8 @@ private fun VoiceMicStage(
                         .clip(CircleShape)
                         .background(
                             Brush.linearGradient(
-                                if (isListening) listOf(Rose600, Berry500)
-                                else listOf(Berry500, Orchid500, Periwinkle500)
+                                if (isListening) listOf(Rose600, primaryCol)
+                                else brandGrad
                             )
                         )
                         .clickable(enabled = !isProcessing, onClick = onMicClick),
@@ -585,7 +647,7 @@ private fun VoiceMicStage(
                                 .width(4.dp)
                                 .height(h)
                                 .clip(CircleShape)
-                                .background(Berry500)
+                                .background(primaryCol)
                         )
                     }
                 }
@@ -742,6 +804,9 @@ private fun VoicePreviewCard(
     transcript: String,
     result: ReceiptParseResult,
     usedGemini: Boolean,
+    allCategories: List<String>,
+    customCategoryNames: Set<String>,
+    onSelectCategory: (String) -> Unit,
     onSaveDirect: () -> Unit,
     onEditFull: () -> Unit,
     onRetry: () -> Unit
@@ -750,6 +815,13 @@ private fun VoicePreviewCard(
     val catStyle = styleForCategory(result.kategori)
     val accStyle = styleForAccount(result.akun)
     val akunName = result.akun.ifBlank { "Tunai" }
+    val orderedCategories = remember(allCategories, customCategoryNames, result.kategori) {
+        val current = result.kategori.ifBlank { "Lainnya" }
+        val customSet = customCategoryNames.map { it.lowercase() }.toSet()
+        val customs = allCategories.filter { it.lowercase() in customSet && !it.equals(current, true) }
+        val rest = allCategories.filter { !it.equals(current, true) && it.lowercase() !in customSet }
+        listOf(current) + customs + rest
+    }
 
     Surface(
         shape = RoundedCornerShape(24.dp),
@@ -854,6 +926,44 @@ private fun VoicePreviewCard(
                     color = if (isIncome) Emerald700 else Rose700,
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)
                 )
+            }
+
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(
+                    "Ganti kategori cepat:",
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                    items(orderedCategories, key = { it }) { catName ->
+                        val active = catName.equals(result.kategori, ignoreCase = true)
+                        val st = styleForCategory(catName)
+                        Surface(
+                            onClick = { onSelectCategory(catName) },
+                            shape = CircleShape,
+                            color = if (active) st.background else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                            border = BorderStroke(
+                                width = if (active) 1.5.dp else 1.dp,
+                                color = if (active) st.tint else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)
+                            )
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                CategoryIcon(st, tint = st.tint, modifier = Modifier.size(14.dp))
+                                Spacer(Modifier.width(5.dp))
+                                Text(
+                                    catName,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                                    color = if (active) st.tint else MaterialTheme.colorScheme.onSurface
+                                )
+                            }
+                        }
+                    }
+                }
             }
 
             Row(

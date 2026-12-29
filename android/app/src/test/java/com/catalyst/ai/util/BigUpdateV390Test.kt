@@ -546,4 +546,32 @@ class BigUpdateV390Test {
         assertEquals("CAT-FIN-202612", com.catalyst.ai.data.ExportPdfTheme.formatDocNumber("FIN", "2026-12"))
         assertEquals("CAT-BIZ-202611", com.catalyst.ai.data.ExportPdfTheme.formatDocNumber("BIZ", "2026-11"))
     }
+
+    @Test
+    fun `VoiceCategoryMatcher prioritizes custom categories via direct, semantic, fuzzy, and explicit cue matching`() {
+        val customs = listOf(
+            CustomCategoryDto(name = "Kopi"),
+            CustomCategoryDto(name = "Pakan Kucing"),
+            CustomCategoryDto(name = "Skincare"),
+            CustomCategoryDto(name = "Sedekah")
+        )
+        // Direct match beats built-in Makanan
+        assertEquals("Kopi", VoiceCategoryMatcher.matchCategoryFromSpeech("Beli kopi kenangan 28rb pakai DANA", customs))
+        // Semantic cluster match ("latte" -> "Kopi", "whiskas" -> "Pakan Kucing", "sunscreen" -> "Skincare", "infak" -> "Sedekah")
+        assertEquals("Kopi", VoiceCategoryMatcher.matchCategoryFromSpeech("Beli latte starbucks 55rb lewat BCA", customs))
+        assertEquals("Pakan Kucing", VoiceCategoryMatcher.matchCategoryFromSpeech("Beli whiskas 45 ribu tunai", customs))
+        assertEquals("Skincare", VoiceCategoryMatcher.matchCategoryFromSpeech("Beli sunscreen 70rb pakai OVO", customs))
+        assertEquals("Sedekah", VoiceCategoryMatcher.matchCategoryFromSpeech("Infak jumat berkah 20rb", customs))
+        // Explicit cue always wins
+        assertEquals("Skincare", VoiceCategoryMatcher.matchCategoryFromSpeech("Belanja minimarket 80rb kategori skincare", customs))
+        // Reconcile AI generic category back to custom category when speech strongly matches
+        assertEquals("Kopi", VoiceCategoryMatcher.reconcileAiCategory("Makanan", "Ngopi di fore latte 32rb", customs))
+        // Prompt includes custom category names
+        val promptRule = VoiceCategoryMatcher.buildGeminiCategoryPromptRule(customs)
+        assertTrue(promptRule.contains("Pakan Kucing"))
+        assertTrue(promptRule.contains("PRIORITAS KATEGORI KUSTOM"))
+        // Sample prompts adapt to user custom categories
+        val samples = VoiceCategoryMatcher.buildVoiceSamplePrompts(customs)
+        assertTrue(samples.any { it.contains("Kopi") })
+    }
 }

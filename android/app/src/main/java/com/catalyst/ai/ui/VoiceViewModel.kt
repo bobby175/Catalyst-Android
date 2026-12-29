@@ -156,6 +156,16 @@ class VoiceViewModel(
         }
     }
 
+    fun selectPreviewCategory(category: String) {
+        val cur = _state.value as? VoiceState.Preview ?: return
+        val clean = category.trim().ifBlank { "Lainnya" }
+        val updated = cur.result.copy(kategori = clean)
+        _state.value = cur.copy(
+            result = updated,
+            parsedJson = json.encodeToString(updated)
+        )
+    }
+
     fun setError(message: String) {
         _state.value = VoiceState.Error(message)
     }

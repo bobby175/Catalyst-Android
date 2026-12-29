@@ -6,7 +6,9 @@ import com.catalyst.ai.data.ReceiptParseResult
 import com.catalyst.ai.service.ScreenTextExtractor
 import com.catalyst.ai.ui.SUPPORTED_CATEGORY_ICON_KEYS
 import com.catalyst.ai.ui.generateCategoryIconLocally
+import com.catalyst.ai.ui.CustomCategoryRegistry
 import com.catalyst.ai.ui.matchWalletFromText
+import com.catalyst.ai.util.VoiceCategoryMatcher
 import com.catalyst.ai.ui.sanitizeHexColor
 import com.catalyst.ai.ui.validateAndroidSvgPath
 import com.catalyst.ai.util.normalizeIsoDate
@@ -324,14 +326,19 @@ class GeminiClient(
 
     /**
      * Ekstrak perintah suara bahasa Indonesia menjadi transaksi terstruktur.
+     * Otomatis mengenali kategori bawaan DAN seluruh kategori kustom milik pengguna.
      * Pair<ReceiptParseResult, usedGemini>.
      */
-    suspend fun parseVoiceCommand(spokenText: String): Pair<ReceiptParseResult, Boolean> =
+    suspend fun parseVoiceCommand(
+        spokenText: String,
+        customCategories: List<CustomCategoryDto> = CustomCategoryRegistry.current()
+    ): Pair<ReceiptParseResult, Boolean> =
         withContext(Dispatchers.IO) {
             val clean = spokenText.trim()
             require(clean.isNotBlank()) { "Kalimat suara kosong." }
             val today = todayIso()
             val yesterday = relativeIsoDate(-1)
+            val categoryRule = VoiceCategoryMatcher.buildGeminiCategoryPromptRule(customCategories)
 
             val apiKey = settings.get().geminiKey
             if (apiKey.isNotBlank()) {
@@ -344,8 +351,9 @@ class GeminiClient(
                         - Pahami angka lisan/singkatan (contoh: "dua puluh lima ribu" = 25000, "25rb" = 25000, "50k" = 50000, "1,5 juta" = 1500000, "setengah juta" = 500000, "gocap" = 50000, "ceban" = 10000, "goban" = 50000).
                         - Jika menyebut "kemarin", pakai tanggal $yesterday; selain itu default $today.
                         - Pahami tipe ("Pemasukan" bila terima/gaji/dapat/bonus/pemasukan/refund/masuk, selain itu "Pengeluaran").
-                        - Kategori WAJIB salah satu dari: Makanan, Belanja, Transportasi, Kesehatan, Hiburan, Tagihan, Gaji, Bonus, Lainnya.
-                        - Akun/dompet jika disebut: "DANA", "GoPay", "OVO", "ShopeePay", "BCA", "Mandiri", "BRI", "BNI", "Kartu Kredit", "Tunai", atau nama bank lain (misal SeaBank, Bank Jago, BSI). Jika tidak disebut, isi "".
+                        $categoryRule
+                        - Akun/dompet jika disebut: "DANA", "GoPay", "OVO", "ShopeePay", "BCA", "Mandiri", "BRI", "BNI", "SeaBank", "Bank Jago", "Krom Bank", "Blu", "BSI", "Kartu Kredit", "Tunai", atau nama bank lain. Jika tidak disebut, isi "".
+                        - Untuk "merchant", tulis nama toko/keperluan bersih tanpa kata "kategori ..." atau nama dompet.
                         Balas HANYA dengan JSON valid tanpa penjelasan atau markdown:
                         {
                           "merchant": string,
@@ -371,38 +379,52 @@ class GeminiClient(
                 }.getOrNull()
 
                 if (aiRes != null && (aiRes.total > 0 || aiRes.merchant.isNotBlank())) {
+                    val isInc = aiRes.tipe.equals("Pemasukan", ignoreCase = true)
+                    val resolvedCat = VoiceCategoryMatcher.reconcileAiCategory(
+                        aiCategory = aiRes.kategori,
+                        spokenText = clean,
+                        customCategories = customCategories,
+                        isIncome = isInc
+                    )
                     return@withContext aiRes.copy(
-                        tanggal = aiRes.tanggal.ifBlank { today }
+                        tanggal = aiRes.tanggal.ifBlank { today },
+                        kategori = resolvedCat
                     ) to true
                 }
             }
 
             // Fallback parser lokal cerdas jika offline atau Gemini API key belum diatur
-            parseVoiceLocally(clean, today, yesterday) to false
+            parseVoiceLocally(clean, today, yesterday, customCategories) to false
         }
 
     /**
      * Fallback audio multimodal langsung ke Gemini jika SpeechRecognizer perangkat tidak tersedia.
      */
-    suspend fun parseVoiceAudio(audioBytes: ByteArray, mimeType: String = "audio/mp4"): ReceiptParseResult =
+    suspend fun parseVoiceAudio(
+        audioBytes: ByteArray,
+        mimeType: String = "audio/mp4",
+        customCategories: List<CustomCategoryDto> = CustomCategoryRegistry.current()
+    ): ReceiptParseResult =
         withContext(Dispatchers.IO) {
             val apiKey = settings.get().geminiKey
             require(apiKey.isNotBlank()) { "Gemini API key diperlukan untuk memproses rekaman audio langsung." }
             val today = todayIso()
             val yesterday = relativeIsoDate(-1)
+            val categoryRule = VoiceCategoryMatcher.buildGeminiCategoryPromptRule(customCategories)
             val base64 = Base64.encodeToString(audioBytes, Base64.NO_WRAP)
             val prompt = """
                 Dengarkan rekaman suara catatan keuangan bahasa Indonesia ini, lalu ubah menjadi JSON transaksi.
                 Tanggal hari ini: $today. Tanggal kemarin: $yesterday.
+                $categoryRule
                 Balas HANYA dengan JSON valid:
                 {
                   "merchant": string,
                   "tanggal": string (yyyy-MM-dd),
                   "total": number,
-                  "kategori": string (Makanan, Belanja, Transportasi, Kesehatan, Hiburan, Tagihan, Gaji, Bonus, Lainnya),
+                  "kategori": string,
                   "deskripsi": string (ringkasan isi ucapan maks 120 karakter),
                   "tipe": string ("Pengeluaran" atau "Pemasukan"),
-                  "akun": string (DANA, GoPay, OVO, ShopeePay, BCA, Mandiri, BRI, BNI, Tunai, Kartu Kredit, atau bank lain; "" jika tidak disebut)
+                  "akun": string (DANA, GoPay, OVO, ShopeePay, BCA, Mandiri, BRI, BNI, SeaBank, Bank Jago, Krom Bank, Tunai, Kartu Kredit, atau bank lain; "" jika tidak disebut)
                 }
             """.trimIndent()
             val request = GeminiRequest(
@@ -424,13 +446,22 @@ class GeminiClient(
             if (code !in 200..299) {
                 throw IOException(friendlyGeminiError(code, text))
             }
-            extractParsedJson(text)
+            val res = extractParsedJson(text)
+            val isInc = res.tipe.equals("Pemasukan", ignoreCase = true)
+            val resolvedCat = VoiceCategoryMatcher.reconcileAiCategory(
+                aiCategory = res.kategori,
+                spokenText = "${res.merchant} ${res.deskripsi}",
+                customCategories = customCategories,
+                isIncome = isInc
+            )
+            res.copy(kategori = resolvedCat)
         }
 
     private fun parseVoiceLocally(
         rawText: String,
         today: String,
-        yesterday: String
+        yesterday: String,
+        customCategories: List<CustomCategoryDto> = CustomCategoryRegistry.current()
     ): ReceiptParseResult {
         val lower = rawText.lowercase()
         val parsed = ScreenTextExtractor.parseFinancialText(rawText)
@@ -446,12 +477,24 @@ class GeminiClient(
         val tipe = if (isIncome) "Pemasukan" else (parsed.type?.display ?: "Pengeluaran")
         val tanggal = if (lower.contains("kemarin")) yesterday else today
         val wallet = matchWalletFromText(rawText, treatAnyNonBlankAsOtherWallet = false).orEmpty()
-        val merchantGuess = cleanVoiceMerchant(rawText)
+        val matchedCategory = VoiceCategoryMatcher.matchCategoryFromSpeech(
+            spokenText = rawText,
+            customCategories = customCategories,
+            isIncome = isIncome
+        )
+        val finalCategory = if (!matchedCategory.equals("Lainnya", true)) {
+            matchedCategory
+        } else {
+            parsed.category.ifBlank { if (isIncome) "Gaji" else "Lainnya" }
+        }
+        val merchantGuess = cleanVoiceMerchant(
+            VoiceCategoryMatcher.stripSpokenCategoryCue(rawText, finalCategory)
+        )
         return ReceiptParseResult(
-            merchant = merchantGuess.ifBlank { parsed.category },
+            merchant = merchantGuess.ifBlank { finalCategory },
             tanggal = tanggal,
             total = spokenAmt,
-            kategori = parsed.category.ifBlank { if (isIncome) "Gaji" else "Lainnya" },
+            kategori = finalCategory,
             deskripsi = rawText.trim().take(120),
             tipe = tipe,
             akun = wallet
@@ -518,7 +561,7 @@ class GeminiClient(
         val cleaned = rawText
             .replace(Regex("""\b(tadi|kemarin|hari ini|barusan|beli|bayar|jajan|terima|dapat|masuk|pakai|pake|via|lewat|menggunakan|dari|ke|uang|saldo|seharga|sebesar|senilai|rp)\b""", RegexOption.IGNORE_CASE), " ")
             .replace(Regex("""\d+(?:[.,]\d+)?\s*(?:rb|ribu|k|jt|juta)?""", RegexOption.IGNORE_CASE), " ")
-            .replace(Regex("""\b(dana|gopay|ovo|shopeepay|bca|mandiri|bri|bni|tunai|cash|kartu kredit)\b""", RegexOption.IGNORE_CASE), " ")
+            .replace(Regex("""\b(dana|gopay|ovo|shopeepay|bca|mandiri|bri|bni|seabank|bank jago|jago|krom bank|krom|blu|bsi|cimb|jenius|tunai|cash|kartu kredit)\b""", RegexOption.IGNORE_CASE), " ")
             .replace(Regex("""\s+"""), " ")
             .trim()
         return cleaned.take(40).split(" ")
