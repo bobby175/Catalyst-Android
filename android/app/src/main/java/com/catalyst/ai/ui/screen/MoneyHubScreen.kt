@@ -2109,7 +2109,7 @@ private fun WebGoalCard(
     val barBrush = if (view.status == GoalStatus.DONE) {
         Brush.horizontalGradient(listOf(Emerald500, Emerald500))
     } else {
-        Brush.horizontalGradient(listOf(Color(0xFFEC4899), Orchid500))
+        Brush.horizontalGradient(com.catalyst.ai.ui.theme.LocalBrandGradient.current)
     }
     val pctClamped = (view.progress.toFloat() / 100f).coerceIn(0f, 1f)
 

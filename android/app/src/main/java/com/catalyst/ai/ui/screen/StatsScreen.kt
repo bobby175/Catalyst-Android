@@ -855,7 +855,7 @@ private fun SpendingHeatmapCard(
                                 .clip(RoundedCornerShape(10.dp))
                                 .background(cellBg)
                                 .then(
-                                    if (isSelected) Modifier.border(2.dp, Berry600, RoundedCornerShape(10.dp))
+                                    if (isSelected) Modifier.border(2.dp, MaterialTheme.colorScheme.primary, RoundedCornerShape(10.dp))
                                     else Modifier
                                 )
                                 .clickable { onSelectDay(bucket) },

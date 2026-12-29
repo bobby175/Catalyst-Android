@@ -132,6 +132,7 @@ import com.catalyst.ai.ui.theme.Lavender600
 import com.catalyst.ai.ui.theme.Rose100
 import com.catalyst.ai.ui.theme.Rose500
 import com.catalyst.ai.ui.theme.Rose700
+import com.catalyst.ai.ui.theme.LocalBrandGradient
 import com.catalyst.ai.ui.theme.brandHeaderBackground
 import com.catalyst.ai.util.AssetGrowthTrend
 import com.catalyst.ai.util.InitialBalanceHelper
@@ -951,7 +952,7 @@ private fun AccountStrip(
             Row(
                 modifier = Modifier
                     .clip(RoundedCornerShape(999.dp))
-                    .background(Brush.horizontalGradient(listOf(Berry600, Lavender600)))
+                    .background(Brush.horizontalGradient(LocalBrandGradient.current))
                     .clickable(onClick = onAddAccount)
                     .padding(horizontal = 12.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically
