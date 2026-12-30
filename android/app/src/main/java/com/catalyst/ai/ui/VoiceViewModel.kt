@@ -8,6 +8,7 @@ import com.catalyst.ai.data.ReceiptParseResult
 import com.catalyst.ai.data.TransactionEntity
 import com.catalyst.ai.data.TransactionRepository
 import com.catalyst.ai.network.GeminiClient
+import com.catalyst.ai.util.VoiceCategoryMatcher
 import com.catalyst.ai.util.formatRupiah
 import com.catalyst.ai.util.nowHHmm
 import com.catalyst.ai.util.todayIso
@@ -139,6 +140,18 @@ class VoiceViewModel(
         _state.value = VoiceState.Processing("Menyimpan transaksi...")
         viewModelScope.launch {
             val akun = res.akun.ifBlank { "Tunai" }
+            if (VoiceCategoryMatcher.isCashWithdrawalResult(res) && !akun.equals("Tunai", ignoreCase = true)) {
+                txRepo.transfer(
+                    fromAkun = akun,
+                    toAkun = "Tunai",
+                    jumlah = res.total,
+                    tanggal = res.tanggal.ifBlank { todayIso() },
+                    deskripsi = res.deskripsi.trim().ifBlank { "Tarik tunai dari $akun" },
+                    jam = nowHHmm()
+                )
+                _state.value = VoiceState.Saved("Tarik tunai ${formatRupiah(res.total)}: $akun → Tunai")
+                return@launch
+            }
             val tipe = if (res.tipe.equals("Pemasukan", true)) "Pemasukan" else "Pengeluaran"
             val tx = TransactionEntity(
                 tanggal = res.tanggal.ifBlank { todayIso() },

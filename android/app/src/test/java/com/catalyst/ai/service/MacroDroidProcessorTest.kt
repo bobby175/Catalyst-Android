@@ -508,4 +508,71 @@ class MacroDroidProcessorTest {
             )
         )
     }
+
+    @Test
+    fun `real Krom Bank and other ATM cash withdrawal notifications parse as Transfer to Tunai and block cardless codes`() {
+        // Notifikasi asli dari screenshot Krom Bank
+        val kromAtm = MacroDroidParser.parseLocally(
+            MacroDroidNotificationPayload(
+                appName = "Krom",
+                appPackage = "id.krom.mobile",
+                title = "Transaksi Tarik Tunai ATM Berhasil",
+                text = "Penarikan tunai sebesar Rp200.000 dengan kartu (**** **** **** 7854) berhasil. Jika tidak melakukan transaksi ini silakan hubungi 021-5099-6920."
+            )
+        )
+        assertNotNull(kromAtm)
+        assertEquals(200_000.0, kromAtm!!.amount, 0.01)
+        assertEquals(TransactionType.PENGELUARAN, kromAtm.type)
+        assertEquals("Krom Bank", kromAtm.wallet)
+        assertTrue(kromAtm.isCashWithdrawal)
+        assertEquals("Transfer", kromAtm.category)
+        assertEquals("Transfer ke Tunai", kromAtm.merchant)
+        assertFalse(kromAtm.deskripsi.contains("021-5099-6920"))
+        assertFalse(kromAtm.deskripsi.contains("Jika tidak melakukan"))
+
+        // Varian bank lain tanpa kata "berhasil" namun ada frasa tegas "penarikan tunai sebesar" / "atm withdrawal"
+        val bcaAtm = MacroDroidParser.parseLocally(
+            MacroDroidNotificationPayload(
+                appName = "myBCA",
+                appPackage = "com.bca.mybca.omni.android",
+                title = "Tarik Tunai ATM",
+                text = "Penarikan tunai sebesar Rp500.000 di ATM BCA Plaza Indonesia."
+            )
+        )
+        assertNotNull(bcaAtm)
+        assertEquals(500_000.0, bcaAtm!!.amount, 0.01)
+        assertEquals("BCA", bcaAtm.wallet)
+        assertTrue(bcaAtm.isCashWithdrawal)
+        assertEquals("Transfer", bcaAtm.category)
+        assertEquals("Transfer ke Tunai", bcaAtm.merchant)
+
+        val enAtm = MacroDroidParser.parseLocally(
+            MacroDroidNotificationPayload(
+                appName = "Livin' by Mandiri",
+                appPackage = "id.bmri.livin",
+                title = "ATM Withdrawal",
+                text = "Cash withdrawal IDR 300,000 from account ****5268."
+            )
+        )
+        assertNotNull(enAtm)
+        assertEquals(300_000.0, enAtm!!.amount, 0.01)
+        assertEquals("Mandiri", enAtm.wallet)
+        assertTrue(enAtm.isCashWithdrawal)
+        assertEquals("Transfer", enAtm.category)
+        assertEquals("Transfer ke Tunai", enAtm.merchant)
+
+        // Kode tarik tunai tanpa kartu (belum ditarik di ATM) HARUS tetap diblokir
+        val cardlessCode = MacroDroidParser.parseLocally(
+            MacroDroidNotificationPayload(
+                appName = "BCA mobile",
+                appPackage = "com.bca",
+                title = "Kode Tarik Tunai Tanpa Kartu",
+                text = "Kode tarik tunai 882910 untuk Rp200.000 berlaku sampai 18:00. Jangan bagikan kode rahasia ini."
+            )
+        )
+        assertNull(cardlessCode)
+
+        // Penarikan dana deposito BUKAN tarik tunai ATM
+        assertFalse(MacroDroidParser.isCashWithdrawalNotification("Pencairan Deposito", "Penarikan dana deposito Rp1.000.000 masuk rekening"))
+    }
 }

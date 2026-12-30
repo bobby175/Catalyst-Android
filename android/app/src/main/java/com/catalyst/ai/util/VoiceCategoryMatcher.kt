@@ -1,6 +1,7 @@
 package com.catalyst.ai.util
 
 import com.catalyst.ai.data.CustomCategoryDto
+import com.catalyst.ai.data.ReceiptParseResult
 import com.catalyst.ai.ui.CategoryList
 import kotlin.math.abs
 
@@ -131,7 +132,7 @@ object VoiceCategoryMatcher {
         "Gaji" to Regex("""\b(gaji|payroll|honor|upah)\b""", RegexOption.IGNORE_CASE),
         "Bonus" to Regex("""\b(bonus|thr|insentif|cashback|hadiah|dividen|komisi)\b""", RegexOption.IGNORE_CASE),
         "Investasi" to Regex("""\b(saham|reksadana|reksa dana|bibit|pluang|emas|logam mulia|crypto|bitcoin|deposito|investasi|nabung)\b""", RegexOption.IGNORE_CASE),
-        "Transfer" to Regex("""\b(transfer|tf|kirim uang|top up|topup)\b""", RegexOption.IGNORE_CASE),
+        "Transfer" to Regex("""\b(transfer|tf|kirim uang|top up|topup|tarik tunai|penarikan tunai|ambil tunai|narik tunai|tarik atm|penarikan atm|cash withdrawal|atm withdrawal)\b""", RegexOption.IGNORE_CASE),
         "Transportasi" to Regex("""\b(bensin|bbm|pertamax|pertalite|pertamina|shell|spbu|parkir|tol|ojek|gojek|grab|maxim|kereta|krl|mrt|bus|transjakarta|tiket pesawat|transport|bengkel|servis|oli)\b""", RegexOption.IGNORE_CASE),
         "Tagihan" to Regex("""\b(listrik|pln|token|air|pdam|wifi|indihome|biznet|internet|pulsa|paket data|kuota|bpjs|tagihan|cicilan|kredivo|akulaku|paylater|kartu kredit|pajak|kos|kost|kontrakan)\b""", RegexOption.IGNORE_CASE),
         "Kesehatan" to Regex("""\b(obat|apotek|kimia farma|k24|dokter|klinik|rumah sakit|rs|halodoc|vitamin|checkup|cek lab|gigi|sehat)\b""", RegexOption.IGNORE_CASE),
@@ -144,6 +145,27 @@ object VoiceCategoryMatcher {
         """(?:masuk\s+kategori|kategori|pos\s+anggaran|pos)\s+([a-z0-9][a-z0-9\s&-]{1,28})""",
         RegexOption.IGNORE_CASE
     )
+
+    private val CASH_WITHDRAWAL_SPEECH_REGEX = Regex(
+        """\b(?:tarik\s+tunai|penarikan\s+tunai|ambil\s+tunai|ambil\s+uang(?:\s+tunai|\s+di\s+atm)?|narik\s+tunai|tarik\s+(?:uang\s+)?(?:di\s+)?atm|narik\s+(?:uang\s+)?(?:di\s+)?atm|penarikan\s+(?:uang\s+|dana\s+)?(?:di\s+)?atm|cash\s+withdrawal|atm\s+withdrawal)\b""",
+        RegexOption.IGNORE_CASE
+    )
+
+    /** Deteksi perintah suara tarik tunai / ambil uang ATM agar dicatat sebagai Transfer (<Bank> → Tunai). */
+    fun isCashWithdrawalSpeech(spokenText: String): Boolean {
+        val clean = spokenText.trim()
+        if (clean.isBlank()) return false
+        return CASH_WITHDRAWAL_SPEECH_REGEX.containsMatchIn(clean)
+    }
+
+    /** Deteksi hasil parse suara yang merupakan perpindahan saldo tarik tunai ke dompet Tunai. */
+    fun isCashWithdrawalResult(res: ReceiptParseResult): Boolean {
+        if (res.akun.isBlank() || res.akun.equals("Tunai", ignoreCase = true)) return false
+        if (res.kategori.equals("Transfer", ignoreCase = true) &&
+            res.merchant.equals("Transfer ke Tunai", ignoreCase = true)
+        ) return true
+        return isCashWithdrawalSpeech("${res.merchant} ${res.deskripsi}")
+    }
 
     /**
      * Daftar lengkap nama kategori yang tersedia (bawaan + kustom pengguna).

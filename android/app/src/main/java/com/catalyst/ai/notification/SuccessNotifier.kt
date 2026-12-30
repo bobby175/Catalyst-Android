@@ -128,11 +128,22 @@ class SuccessNotifier(
     /** Notifikasi banner langsung saat MacroDroid berhasil mencatat transaksi otomatis ke saldo. */
     fun announceSavedMacroDroid(tx: TransactionEntity) {
         if (!hasNotificationPermission(appContext)) return
+        val isTransfer = tx.sumber.equals("transfer", ignoreCase = true) ||
+            (tx.kategori.equals("Transfer", ignoreCase = true) && tx.merchant.startsWith("Transfer ke ", ignoreCase = true))
         val isIncome = tx.tipe.equals("Pemasukan", ignoreCase = true)
-        val sign = if (isIncome) "+" else "-"
-        val title = "Tercatat Otomatis · $sign${rupiah(tx.jumlah)}"
-        val detail = tx.merchant.ifBlank { tx.kategori }
-        val message = "${tx.akun} · $detail"
+        val title = if (isTransfer) {
+            "Tercatat Otomatis · 🔁 ${rupiah(tx.jumlah)}"
+        } else {
+            val sign = if (isIncome) "+" else "-"
+            "Tercatat Otomatis · $sign${rupiah(tx.jumlah)}"
+        }
+        val message = if (isTransfer) {
+            val target = tx.merchant.removePrefix("Transfer ke ").ifBlank { "Tunai" }
+            "${tx.akun} → $target · Tarik Tunai"
+        } else {
+            val detail = tx.merchant.ifBlank { tx.kategori }
+            "${tx.akun} · $detail"
+        }
         val notifId = ID_MACRODROID_SAVED + ((tx.id.hashCode() and 0x7FFFFFFF) % 500)
         post(
             id = notifId,

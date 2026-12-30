@@ -812,7 +812,8 @@ private fun VoicePreviewCard(
     onRetry: () -> Unit
 ) {
     val isIncome = result.tipe.equals("Pemasukan", ignoreCase = true)
-    val catStyle = styleForCategory(result.kategori)
+    val isCashTransfer = VoiceCategoryMatcher.isCashWithdrawalResult(result)
+    val catStyle = styleForCategory(if (isCashTransfer) "Transfer" else result.kategori)
     val accStyle = styleForAccount(result.akun)
     val akunName = result.akun.ifBlank { "Tunai" }
     val orderedCategories = remember(allCategories, customCategoryNames, result.kategori) {
@@ -865,7 +866,7 @@ private fun VoicePreviewCard(
                         )
                         Spacer(Modifier.width(6.dp))
                         Text(
-                            akunName,
+                            if (isCashTransfer) "$akunName → Tunai" else akunName,
                             style = MaterialTheme.typography.labelSmall,
                             fontWeight = FontWeight.Bold,
                             color = accStyle.tint
@@ -916,16 +917,37 @@ private fun VoicePreviewCard(
 
             Surface(
                 shape = RoundedCornerShape(16.dp),
-                color = if (isIncome) Emerald100.copy(alpha = 0.55f) else Rose100.copy(alpha = 0.55f),
+                color = when {
+                    isCashTransfer -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f)
+                    isIncome -> Emerald100.copy(alpha = 0.55f)
+                    else -> Rose100.copy(alpha = 0.55f)
+                },
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Text(
-                    (if (isIncome) "+ " else "- ") + formatRupiah(result.total),
-                    style = MaterialTheme.typography.headlineSmall,
-                    fontWeight = FontWeight.ExtraBold,
-                    color = if (isIncome) Emerald700 else Rose700,
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)
-                )
+                Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
+                    Text(
+                        when {
+                            isCashTransfer -> "🔁 ${formatRupiah(result.total)}"
+                            isIncome -> "+ ${formatRupiah(result.total)}"
+                            else -> "- ${formatRupiah(result.total)}"
+                        },
+                        style = MaterialTheme.typography.headlineSmall,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = when {
+                            isCashTransfer -> MaterialTheme.colorScheme.onPrimaryContainer
+                            isIncome -> Emerald700
+                            else -> Rose700
+                        }
+                    )
+                    if (isCashTransfer) {
+                        Text(
+                            "Perpindahan saldo otomatis: $akunName → Tunai",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f)
+                        )
+                    }
+                }
             }
 
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {

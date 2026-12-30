@@ -241,6 +241,100 @@ class TransactionRepository(
     }
 
     /**
+     * Simpan pasangan transfer (out + in) secara lokal tanpa blokir jaringan.
+     * Dipakai oleh [transfer] maupun auto-capture tarik tunai MacroDroid.
+     */
+    suspend fun saveTransferLocal(
+        fromAkun: String,
+        toAkun: String,
+        jumlah: Double,
+        tanggal: String,
+        deskripsi: String,
+        jam: String = nowHHmm()
+    ): Pair<TransactionEntity, TransactionEntity> {
+        require(!fromAkun.equals(toAkun, ignoreCase = true)) { "Akun asal dan tujuan harus berbeda" }
+        require(jumlah > 0) { "Jumlah harus > 0" }
+
+        val cleanDate = sanitizeIsoDate(tanggal, todayIso())
+        val outId = UUID.randomUUID().toString()
+        val inId = UUID.randomUUID().toString()
+
+        val out = TransactionEntity(
+            id = outId,
+            tanggal = cleanDate,
+            jam = jam,
+            tipe = "Pengeluaran",
+            kategori = "Transfer",
+            akun = fromAkun,
+            merchant = "Transfer ke $toAkun",
+            deskripsi = deskripsi,
+            jumlah = jumlah,
+            sumber = "transfer"
+        )
+        val incoming = TransactionEntity(
+            id = inId,
+            tanggal = cleanDate,
+            jam = jam,
+            tipe = "Pemasukan",
+            kategori = "Transfer",
+            akun = toAkun,
+            merchant = "Transfer dari $fromAkun",
+            deskripsi = deskripsi,
+            jumlah = jumlah,
+            sumber = "transfer"
+        )
+        dao.upsert(out)
+        dao.upsert(incoming)
+        runCatching { onAfterSave?.invoke(out) }
+        return out to incoming
+    }
+
+    /**
+     * Sinkronkan pasangan transfer yang sudah tersimpan lokal ke cloud + kirim pengumuman bila diminta.
+     */
+    suspend fun syncTransferPair(
+        out: TransactionEntity,
+        incoming: TransactionEntity,
+        notify: Boolean = true,
+        announce: Boolean = true
+    ): Result<Unit> {
+        fun event(sync: SyncStatus) = RecordedEvent.Transfer(
+            fromAkun = out.akun,
+            toAkun = incoming.akun,
+            jumlah = out.jumlah,
+            deskripsi = out.deskripsi,
+            sync = sync
+        )
+
+        if (!webhook.isConfigured) {
+            if (announce) announceRecorded(event(SyncStatus.LOCAL))
+            return Result.success(Unit)
+        }
+
+        val snapshot = runCatching { balanceSnapshot() }.getOrNull()
+        val res = runCatching {
+            webhook.sendTransfer(
+                TransferPayload(
+                    fromAkun = out.akun,
+                    toAkun = incoming.akun,
+                    jumlah = out.jumlah,
+                    tanggal = out.tanggal,
+                    jam = out.jam,
+                    deskripsi = out.deskripsi,
+                    outId = out.id,
+                    inId = incoming.id
+                ),
+                balances = snapshot,
+                notify = notify
+            )
+            dao.markSynced(out.id)
+            dao.markSynced(incoming.id)
+        }
+        if (announce) announceRecorded(event(if (res.isSuccess) SyncStatus.SYNCED else SyncStatus.PENDING))
+        return res
+    }
+
+    /**
      * Transfer antar akun: simpan dua transaksi linked (out + in) lokal,
      * lalu push satu request transfer ke cloud yang akan menulis 2 baris Sheet (jika terhubung).
      */
@@ -254,72 +348,14 @@ class TransactionRepository(
         notify: Boolean = true,
         announce: Boolean = true
     ): Result<Unit> {
-        require(fromAkun != toAkun) { "Akun asal dan tujuan harus berbeda" }
-        require(jumlah > 0) { "Jumlah harus > 0" }
-
-        val outId = UUID.randomUUID().toString()
-        val inId  = UUID.randomUUID().toString()
-
-        val out = TransactionEntity(
-            id = outId,
-            tanggal = tanggal,
-            jam = jam,
-            tipe = "Pengeluaran",
-            kategori = "Transfer",
-            akun = fromAkun,
-            merchant = "Transfer ke $toAkun",
-            deskripsi = deskripsi,
-            jumlah = jumlah,
-            sumber = "transfer"
-        )
-        val incoming = TransactionEntity(
-            id = inId,
-            tanggal = tanggal,
-            jam = jam,
-            tipe = "Pemasukan",
-            kategori = "Transfer",
-            akun = toAkun,
-            merchant = "Transfer dari $fromAkun",
-            deskripsi = deskripsi,
-            jumlah = jumlah,
-            sumber = "transfer"
-        )
-        dao.upsert(out)
-        dao.upsert(incoming)
-
-        fun event(sync: SyncStatus) = RecordedEvent.Transfer(
+        val (out, incoming) = saveTransferLocal(
             fromAkun = fromAkun,
             toAkun = toAkun,
             jumlah = jumlah,
+            tanggal = tanggal,
             deskripsi = deskripsi,
-            sync = sync
+            jam = jam
         )
-
-        if (!webhook.isConfigured) {
-            if (announce) announceRecorded(event(SyncStatus.LOCAL))
-            return Result.success(Unit)
-        }
-
-        val snapshot = runCatching { balanceSnapshot() }.getOrNull()
-        val res = runCatching {
-            webhook.sendTransfer(
-                TransferPayload(
-                    fromAkun = fromAkun,
-                    toAkun = toAkun,
-                    jumlah = jumlah,
-                    tanggal = tanggal,
-                    jam = jam,
-                    deskripsi = deskripsi,
-                    outId = outId,
-                    inId = inId
-                ),
-                balances = snapshot,
-                notify = notify
-            )
-            dao.markSynced(outId)
-            dao.markSynced(inId)
-        }
-        if (announce) announceRecorded(event(if (res.isSuccess) SyncStatus.SYNCED else SyncStatus.PENDING))
-        return res
+        return syncTransferPair(out, incoming, notify = notify, announce = announce)
     }
 }

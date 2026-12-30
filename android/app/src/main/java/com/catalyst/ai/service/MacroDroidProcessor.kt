@@ -37,7 +37,8 @@ data class ParsedMacroTransaction(
     val deskripsi: String,
     val wallet: String,
     val tanggal: String = todayIso(),
-    val usedGemini: Boolean = false
+    val usedGemini: Boolean = false,
+    val isCashWithdrawal: Boolean = false
 )
 
 sealed class MacroDroidProcessResult {
@@ -119,8 +120,9 @@ object MacroDroidParser {
     )
 
     private val OTP_AND_PROMO_KEYWORDS = listOf(
-        // OTP / Keamanan / Login
+        // OTP / Keamanan / Login / Kode tarik tunai tanpa kartu (belum ditarik)
         "otp", "kode verifikasi", "verification code", "kode rahasia", "kode keamanan",
+        "kode tarik tunai", "kode penarikan", "berlaku sampai", "berlaku hingga",
         "jangan bagikan", "do not share", "kode pin", "reset password", "ganti password",
         "login baru", "perangkat baru", "percobaan login", "verifikasi akun", "ubah pin",
         // Transaksi gagal / batal / pending / belum dibayar
@@ -255,7 +257,9 @@ object MacroDroidParser {
         "berhasil mengirim", "berhasil kirim", "pengiriman berhasil",
         "kamu mengirim", "anda mengirim", "telah mengirim",
         "pembelian berhasil", "berhasil membeli", "kamu membeli",
-        "penarikan berhasil", "tarik tunai berhasil", "telah berhasil",
+        "penarikan berhasil", "penarikan tunai berhasil", "penarikan tunai sebesar", "penarikan tunai di",
+        "tarik tunai berhasil", "tarik tunai atm", "tarik tunai di", "tarik tunai tanpa kartu berhasil",
+        "cash withdrawal", "atm withdrawal", "telah berhasil",
         "didebit", "terdebit", "debit dari", "debet dari", "mendebit",
         "mutasi debit", "transaksi debit", "pemotongan saldo", "saldo terpotong", "saldo berkurang",
         "biaya saldo tidak mencukupi", "dikenakan biaya",
@@ -321,10 +325,23 @@ object MacroDroidParser {
                 cleanPkg.startsWith("$pkg.") || cleanPkg.contains(pkg)
             }?.let { return it.value }
         }
-        matchWalletFromText("$appName $cleanPkg $text", treatAnyNonBlankAsOtherWallet = false)?.let {
+        val sanitizedWalletText = text.replace(CASH_WITHDRAWAL_REGEX, " ")
+        matchWalletFromText("$appName $cleanPkg $sanitizedWalletText", treatAnyNonBlankAsOtherWallet = false)?.let {
             return it
         }
         return "Lainnya"
+    }
+
+    private val CASH_WITHDRAWAL_REGEX = Regex(
+        """\b(?:tarik\s+tunai|penarikan\s+tunai|tarik\s+(?:uang\s+)?(?:di\s+)?atm|penarikan\s+(?:uang\s+|dana\s+)?(?:di\s+)?atm|cash\s+withdrawal|atm\s+withdrawal)\b""",
+        RegexOption.IGNORE_CASE
+    )
+
+    fun isCashWithdrawalNotification(title: String, text: String): Boolean {
+        val combined = "$title $text".trim().lowercase()
+        if (combined.isBlank()) return false
+        if (CASH_WITHDRAWAL_REGEX.containsMatchIn(combined)) return true
+        return combined.contains("penarikan") && combined.contains("atm")
     }
 
     fun isIgnoredNotification(title: String, text: String, channel: String = ""): Boolean {
@@ -428,26 +445,43 @@ object MacroDroidParser {
             explicitAccount = payload.explicitAccount
         )
 
-        val merchant = if (type == TransactionType.PEMASUKAN && isCashbackNotification(payload.title, payload.text)) {
-            if ("${payload.title} ${payload.text}".lowercase().contains("qris")) {
-                "Cashback QRIS $wallet"
-            } else {
-                "Cashback $wallet"
+        val isCashWithdrawal = type == TransactionType.PENGELUARAN &&
+            isCashWithdrawalNotification(payload.title, payload.text) &&
+            !wallet.equals("Tunai", ignoreCase = true)
+
+        val finalCategory = if (isCashWithdrawal) "Transfer" else category
+        val merchant = when {
+            isCashWithdrawal -> "Transfer ke Tunai"
+            type == TransactionType.PEMASUKAN && isCashbackNotification(payload.title, payload.text) -> {
+                if ("${payload.title} ${payload.text}".lowercase().contains("qris")) {
+                    "Cashback QRIS $wallet"
+                } else {
+                    "Cashback $wallet"
+                }
             }
+            else -> {
+                extractMerchant(payload.title, payload.text, wallet)
+                    .ifBlank { if (type == TransactionType.PEMASUKAN) "Pemasukan $wallet" else "Transaksi $wallet" }
+            }
+        }
+
+        val rawDesc = payload.text.ifBlank { payload.title }.trim()
+        val cleanDesc = if (isCashWithdrawal) {
+            stripNotificationBoilerplate(rawDesc).ifBlank { "Tarik tunai ATM dari $wallet" }
         } else {
-            extractMerchant(payload.title, payload.text, wallet)
-                .ifBlank { if (type == TransactionType.PEMASUKAN) "Pemasukan $wallet" else "Transaksi $wallet" }
+            rawDesc
         }
 
         return ParsedMacroTransaction(
             amount = amount,
             type = type,
-            category = category,
+            category = finalCategory,
             merchant = merchant.take(60),
-            deskripsi = payload.text.ifBlank { payload.title }.trim().take(120),
+            deskripsi = cleanDesc.take(120),
             wallet = wallet,
             tanggal = todayIso(),
-            usedGemini = false
+            usedGemini = false,
+            isCashWithdrawal = isCashWithdrawal
         )
     }
 
@@ -665,6 +699,7 @@ object MacroDroidProcessor {
         payload: MacroDroidNotificationPayload
     ): MacroDroidProcessResult {
         var syncTx: TransactionEntity? = null
+        var syncTransferPair: Pair<TransactionEntity, TransactionEntity>? = null
         val result = processMutex.withLock {
             val customRules = container.settingsRepository.get().customBlockRules
             MacroDroidParser.matchesCustomBlockRule(payload, customRules)?.let { matched ->
@@ -703,40 +738,61 @@ object MacroDroidProcessor {
                 }.getOrNull()
                 if (aiCheck != null) {
                     if (!aiCheck.isTransaction || aiCheck.parsed == null || aiCheck.parsed.total <= 0.0) {
-                        return@withLock MacroDroidProcessResult.Ignored("AI memverifikasi notifikasi ini bukan transaksi keuangan selesai.")
-                    }
-                    val aiResult = aiCheck.parsed
-                    val aiWallet = MacroDroidParser.resolveWallet(
-                        appPackage = payload.appPackage,
-                        appName = payload.appName,
-                        text = "${aiResult.akun} ${payload.title} ${payload.text}",
-                        explicitAccount = payload.explicitAccount
-                    )
-                    val aiType = if (aiResult.tipe.equals("Pemasukan", ignoreCase = true)) {
-                        TransactionType.PEMASUKAN
+                        if (!localParsed.isCashWithdrawal) {
+                            return@withLock MacroDroidProcessResult.Ignored("AI memverifikasi notifikasi ini bukan transaksi keuangan selesai.")
+                        }
                     } else {
-                        TransactionType.PENGELUARAN
+                        val aiResult = aiCheck.parsed
+                        val aiWallet = MacroDroidParser.resolveWallet(
+                            appPackage = payload.appPackage,
+                            appName = payload.appName,
+                            text = "${aiResult.akun} ${payload.title} ${payload.text}",
+                            explicitAccount = payload.explicitAccount
+                        )
+                        val aiType = if (aiResult.tipe.equals("Pemasukan", ignoreCase = true) && !localParsed.isCashWithdrawal) {
+                            TransactionType.PEMASUKAN
+                        } else {
+                            TransactionType.PENGELUARAN
+                        }
+                        val isCashWithdrawal = (localParsed.isCashWithdrawal ||
+                            (aiType == TransactionType.PENGELUARAN && MacroDroidParser.isCashWithdrawalNotification(payload.title, payload.text))) &&
+                            !aiWallet.equals("Tunai", ignoreCase = true)
+                        val cleanAiDescRaw = aiResult.deskripsi.trim().takeIf {
+                            it.isNotBlank() && !it.startsWith("Aplikasi:", ignoreCase = true)
+                        } ?: localParsed.deskripsi
+                        val cleanAiDesc = if (isCashWithdrawal) {
+                            MacroDroidParser.stripNotificationBoilerplate(cleanAiDescRaw)
+                                .ifBlank { "Tarik tunai ATM dari $aiWallet" }
+                        } else {
+                            cleanAiDescRaw
+                        }
+                        val cleanAiMerchant = if (isCashWithdrawal) {
+                            "Transfer ke Tunai"
+                        } else {
+                            aiResult.merchant.trim().takeIf {
+                                !MacroDroidParser.isInvalidMerchantName(it)
+                            } ?: localParsed.merchant
+                        }
+                        parsed = ParsedMacroTransaction(
+                            amount = aiResult.total,
+                            type = aiType,
+                            category = if (isCashWithdrawal) {
+                                "Transfer"
+                            } else {
+                                CategoryClassifier.resolveFinalCategory(
+                                    aiCategory = aiResult.kategori,
+                                    contextText = "$cleanAiMerchant $cleanAiDesc ${payload.title} ${payload.text}",
+                                    type = aiType
+                                )
+                            },
+                            merchant = cleanAiMerchant.take(60),
+                            deskripsi = cleanAiDesc.take(120),
+                            wallet = aiWallet,
+                            tanggal = sanitizeIsoDate(aiResult.tanggal, todayIso()),
+                            usedGemini = true,
+                            isCashWithdrawal = isCashWithdrawal
+                        )
                     }
-                    val cleanAiDesc = aiResult.deskripsi.trim().takeIf {
-                        it.isNotBlank() && !it.startsWith("Aplikasi:", ignoreCase = true)
-                    } ?: localParsed.deskripsi
-                    val cleanAiMerchant = aiResult.merchant.trim().takeIf {
-                        !MacroDroidParser.isInvalidMerchantName(it)
-                    } ?: localParsed.merchant
-                    parsed = ParsedMacroTransaction(
-                        amount = aiResult.total,
-                        type = aiType,
-                        category = CategoryClassifier.resolveFinalCategory(
-                            aiCategory = aiResult.kategori,
-                            contextText = "$cleanAiMerchant $cleanAiDesc ${payload.title} ${payload.text}",
-                            type = aiType
-                        ),
-                        merchant = cleanAiMerchant.take(60),
-                        deskripsi = cleanAiDesc.take(120),
-                        wallet = aiWallet,
-                        tanggal = sanitizeIsoDate(aiResult.tanggal, todayIso()),
-                        usedGemini = true
-                    )
                 }
             }
 
@@ -816,42 +872,74 @@ object MacroDroidProcessor {
             if (!parentWallet.equals("Lainnya", ignoreCase = true)) {
                 container.settingsRepository.addAccount(parentWallet)
             }
+            val isCashTransfer = txData.isCashWithdrawal && !txData.wallet.equals("Tunai", ignoreCase = true)
+            if (isCashTransfer) {
+                container.settingsRepository.addAccount("Tunai")
+            }
 
             val autoSave = payload.autoSaveOverride ?: settings.macroDroidAutoSave
             val sourceMeta = MacroDroidParser.encodeSourceMeta(MacroDroidParser.SOURCE_TAG, txData.wallet)
 
             if (autoSave) {
-                val txId = UUID.randomUUID().toString()
-                val rawTx = TransactionEntity(
-                    id = txId,
-                    tanggal = sanitizeIsoDate(txData.tanggal, todayIso()),
-                    jam = nowHHmm(),
-                    tipe = txData.type.display,
-                    kategori = txData.category.ifBlank { "Lainnya" },
-                    merchant = txData.merchant.ifBlank { "MacroDroid" },
-                    deskripsi = txData.deskripsi.ifBlank { "Otomatis dari notifikasi MacroDroid" },
-                    jumlah = txData.amount,
-                    sumber = MacroDroidParser.SOURCE_TAG,
-                    akun = txData.wallet
-                )
-                val savedTx = container.repository.saveLocal(rawTx)
-                container.screenCaptureDao.insert(
-                    ScreenCaptureEntity(
-                        rawText = combinedText.take(500),
-                        parsedMerchant = savedTx.merchant,
-                        parsedAmount = savedTx.jumlah,
-                        parsedType = savedTx.tipe,
-                        parsedKategori = savedTx.kategori,
-                        parsedDeskripsi = savedTx.deskripsi,
-                        appPackage = sourceMeta,
-                        autoSaved = true,
-                        transactionId = txId,
-                        timestamp = now
+                if (isCashTransfer) {
+                    val (outTx, inTx) = container.repository.saveTransferLocal(
+                        fromAkun = txData.wallet,
+                        toAkun = "Tunai",
+                        jumlah = txData.amount,
+                        tanggal = sanitizeIsoDate(txData.tanggal, todayIso()),
+                        deskripsi = txData.deskripsi.ifBlank { "Tarik tunai dari ${txData.wallet}" },
+                        jam = nowHHmm()
                     )
-                )
-                container.successNotifier.announceSavedMacroDroid(savedTx)
-                syncTx = savedTx
-                MacroDroidProcessResult.Saved(savedTx)
+                    container.screenCaptureDao.insert(
+                        ScreenCaptureEntity(
+                            rawText = combinedText.take(500),
+                            parsedMerchant = outTx.merchant,
+                            parsedAmount = outTx.jumlah,
+                            parsedType = outTx.tipe,
+                            parsedKategori = outTx.kategori,
+                            parsedDeskripsi = outTx.deskripsi,
+                            appPackage = sourceMeta,
+                            autoSaved = true,
+                            transactionId = outTx.id,
+                            timestamp = now
+                        )
+                    )
+                    container.successNotifier.announceSavedMacroDroid(outTx)
+                    syncTransferPair = outTx to inTx
+                    MacroDroidProcessResult.Saved(outTx)
+                } else {
+                    val txId = UUID.randomUUID().toString()
+                    val rawTx = TransactionEntity(
+                        id = txId,
+                        tanggal = sanitizeIsoDate(txData.tanggal, todayIso()),
+                        jam = nowHHmm(),
+                        tipe = txData.type.display,
+                        kategori = txData.category.ifBlank { "Lainnya" },
+                        merchant = txData.merchant.ifBlank { "MacroDroid" },
+                        deskripsi = txData.deskripsi.ifBlank { "Otomatis dari notifikasi MacroDroid" },
+                        jumlah = txData.amount,
+                        sumber = MacroDroidParser.SOURCE_TAG,
+                        akun = txData.wallet
+                    )
+                    val savedTx = container.repository.saveLocal(rawTx)
+                    container.screenCaptureDao.insert(
+                        ScreenCaptureEntity(
+                            rawText = combinedText.take(500),
+                            parsedMerchant = savedTx.merchant,
+                            parsedAmount = savedTx.jumlah,
+                            parsedType = savedTx.tipe,
+                            parsedKategori = savedTx.kategori,
+                            parsedDeskripsi = savedTx.deskripsi,
+                            appPackage = sourceMeta,
+                            autoSaved = true,
+                            transactionId = txId,
+                            timestamp = now
+                        )
+                    )
+                    container.successNotifier.announceSavedMacroDroid(savedTx)
+                    syncTx = savedTx
+                    MacroDroidProcessResult.Saved(savedTx)
+                }
             } else {
                 val capture = ScreenCaptureEntity(
                     rawText = combinedText.take(500),
@@ -878,6 +966,11 @@ object MacroDroidProcessor {
         syncTx?.let { txToSync ->
             syncScope.launch {
                 runCatching { container.repository.syncSingle(txToSync, notify = true) }
+            }
+        }
+        syncTransferPair?.let { (outTx, inTx) ->
+            syncScope.launch {
+                runCatching { container.repository.syncTransferPair(outTx, inTx, notify = true, announce = false) }
             }
         }
         return result

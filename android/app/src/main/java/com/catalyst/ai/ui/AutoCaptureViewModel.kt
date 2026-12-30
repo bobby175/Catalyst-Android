@@ -316,29 +316,57 @@ class AutoCaptureViewModel(
                     if (!wallet.equals("Lainnya", ignoreCase = true)) {
                         container.settingsRepository.addAccount(wallet)
                     }
-                    val txId = UUID.randomUUID().toString()
-                    val tx = TransactionEntity(
-                        id = txId,
-                        tanggal = todayIso(),
-                        jam = nowHHmm(),
-                        tipe = capture.parsedType.ifBlank { "Pengeluaran" },
-                        kategori = capture.parsedKategori.ifBlank { "Lainnya" },
-                        merchant = capture.parsedMerchant.ifBlank { "MacroDroid" },
-                        deskripsi = capture.parsedDeskripsi.ifBlank { "Dikonfirmasi dari notifikasi MacroDroid" },
-                        jumlah = capture.parsedAmount,
-                        sumber = MacroDroidParser.SOURCE_TAG,
-                        akun = wallet
-                    )
-                    container.repository.saveAndSync(tx, notify = true)
-                    screenCaptureDao.markSaved(capture.id, txId)
-                    tx
+                    val isCashTransfer = !wallet.equals("Tunai", ignoreCase = true) && (
+                        capture.parsedMerchant.equals("Transfer ke Tunai", ignoreCase = true) ||
+                            MacroDroidParser.isCashWithdrawalNotification(
+                                "",
+                                "${capture.parsedMerchant} ${capture.parsedDeskripsi} ${capture.rawText}"
+                            )
+                        )
+                    if (isCashTransfer) {
+                        container.settingsRepository.addAccount("Tunai")
+                        val (outTx, inTx) = container.repository.saveTransferLocal(
+                            fromAkun = wallet,
+                            toAkun = "Tunai",
+                            jumlah = capture.parsedAmount,
+                            tanggal = todayIso(),
+                            deskripsi = capture.parsedDeskripsi.ifBlank { "Tarik tunai dari $wallet" },
+                            jam = nowHHmm()
+                        )
+                        container.repository.syncTransferPair(outTx, inTx, notify = true, announce = true)
+                        screenCaptureDao.markSaved(capture.id, outTx.id)
+                        outTx to true
+                    } else {
+                        val txId = UUID.randomUUID().toString()
+                        val tx = TransactionEntity(
+                            id = txId,
+                            tanggal = todayIso(),
+                            jam = nowHHmm(),
+                            tipe = capture.parsedType.ifBlank { "Pengeluaran" },
+                            kategori = capture.parsedKategori.ifBlank { "Lainnya" },
+                            merchant = capture.parsedMerchant.ifBlank { "MacroDroid" },
+                            deskripsi = capture.parsedDeskripsi.ifBlank { "Dikonfirmasi dari notifikasi MacroDroid" },
+                            jumlah = capture.parsedAmount,
+                            sumber = MacroDroidParser.SOURCE_TAG,
+                            akun = wallet
+                        )
+                        container.repository.saveAndSync(tx, notify = true)
+                        screenCaptureDao.markSaved(capture.id, txId)
+                        tx to false
+                    }
                 }
             }
             _uiState.update {
                 it.copy(
                     processingProof = false,
                     statusMessage = res.fold(
-                        onSuccess = { tx -> "Tersimpan ke ${tx.akun}: ${tx.tipe} ${formatRupiah(tx.jumlah)}" },
+                        onSuccess = { (tx, isCashTransfer) ->
+                            if (isCashTransfer) {
+                                "Transfer tarik tunai tersimpan: ${tx.akun} → Tunai (${formatRupiah(tx.jumlah)})"
+                            } else {
+                                "Tersimpan ke ${tx.akun}: ${tx.tipe} ${formatRupiah(tx.jumlah)}"
+                            }
+                        },
                         onFailure = { e -> "Gagal menyimpan: ${e.message}" }
                     ),
                     statusIsError = res.isFailure
@@ -421,6 +449,8 @@ class AutoCaptureViewModel(
         val parsed = MacroDroidParser.parseLocally(payload)
         return if (parsed == null) {
             true to "DIABAIKAN (tidak terdeteksi sebagai transaksi keuangan selesai)."
+        } else if (parsed.isCashWithdrawal) {
+            false to "LOLOS filter → akan dicatat sebagai Transfer Tarik Tunai ${formatRupiah(parsed.amount)} (${parsed.wallet} → Tunai)."
         } else {
             false to "LOLOS filter → akan dicatat sebagai ${parsed.type.display} ${formatRupiah(parsed.amount)} (${parsed.wallet})."
         }

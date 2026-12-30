@@ -574,4 +574,32 @@ class BigUpdateV390Test {
         val samples = VoiceCategoryMatcher.buildVoiceSamplePrompts(customs)
         assertTrue(samples.any { it.contains("Kopi") })
     }
+
+    @Test
+    fun `VoiceCategoryMatcher detects spoken cash withdrawal and maps to Transfer to Tunai`() {
+        assertTrue(VoiceCategoryMatcher.isCashWithdrawalSpeech("Tarik tunai 200rb dari Krom Bank"))
+        assertTrue(VoiceCategoryMatcher.isCashWithdrawalSpeech("Ambil uang di ATM BCA 500 ribu"))
+        assertTrue(VoiceCategoryMatcher.isCashWithdrawalSpeech("Penarikan tunai Mandiri 300rb"))
+        assertFalse(VoiceCategoryMatcher.isCashWithdrawalSpeech("Beli kopi kenangan 28rb tunai"))
+        assertFalse(VoiceCategoryMatcher.isCashWithdrawalSpeech("Makan siang 35 ribu pakai DANA"))
+
+        assertEquals("Transfer", VoiceCategoryMatcher.matchCategoryFromSpeech("Tarik tunai 200rb dari Krom Bank", emptyList()))
+
+        val withdrawalRes = com.catalyst.ai.data.ReceiptParseResult(
+            merchant = "Transfer ke Tunai",
+            tanggal = "2026-12-30",
+            total = 200_000.0,
+            kategori = "Transfer",
+            deskripsi = "Tarik tunai 200rb dari Krom Bank",
+            tipe = "Pengeluaran",
+            akun = "Krom Bank"
+        )
+        assertTrue(VoiceCategoryMatcher.isCashWithdrawalResult(withdrawalRes))
+        assertFalse(VoiceCategoryMatcher.isCashWithdrawalResult(withdrawalRes.copy(akun = "Tunai")))
+        assertFalse(
+            VoiceCategoryMatcher.isCashWithdrawalResult(
+                withdrawalRes.copy(merchant = "Kopi Kenangan", kategori = "Makanan", deskripsi = "Beli kopi 25rb")
+            )
+        )
+    }
 }

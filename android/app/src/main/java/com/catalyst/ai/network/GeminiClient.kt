@@ -221,15 +221,16 @@ class GeminiClient(
                 \"\"\"$rawText\"\"\"
 
                 ATURAN WAJIB:
-                1. Tentukan dulu apakah notifikasi ini adalah BUKTI TRANSAKSI KEUANGAN YANG SUDAH BENAR-BENAR SELESAI TERJADI (uang benar-benar keluar/masuk/terdebit/terkredit/cashback sudah diterima/biaya resmi bank terpotong).
+                1. Tentukan dulu apakah notifikasi ini adalah BUKTI TRANSAKSI KEUANGAN YANG SUDAH BENAR-BENAR SELESAI TERJADI (uang benar-benar keluar/masuk/terdebit/terkredit/tarik tunai ATM atau tanpa kartu berhasil/cashback sudah diterima/biaya resmi bank terpotong).
                 2. WAJIB set "is_transaction": false dan "total": 0 jika notifikasi berupa:
                    - Iklan, promo, diskon, voucher, kupon, penawaran cashback ("dapat cashback", "s/d Rp...", "klaim"), game berhadiah, undian, drama/konten/komunitas.
                    - Kenaikan atau penawaran limit ("Limit buat kamu bayar QRIS nambah Rp500.000", "limit baru/naik/bertambah", "limit paylater/pinjaman").
                    - Ringkasan/pengingat tagihan atau tawaran ubah cicilan ("Total tagihan Rp... bisa dilunasi atau dibagi jadi cicilan", "tagihan bulan ini", "jatuh tempo", "klik buat cek detailnya").
                    - Pengingat kantong/rekening tidak aktif/dormant, info fitur baru, pengumuman suku bunga, ajakan pakai/bayar ("Yuk...").
-                   - OTP, kode verifikasi, info login, atau transaksi GAGAL/dibatalkan/menunggu pembayaran (kecuali jika eksplisit menyebut potongan "Biaya saldo tidak mencukupi").
-                3. Hanya jika "is_transaction": true, isi detail transaksi dengan akurat (JANGAN pernah isi null untuk field string).
-                4. Untuk field "merchant": JANGAN pernah mengisi nomor call center/telepon (seperti "1500 746", "021-...", "14000"), tanda strip "-", atau potongan kalimat ajakan ("Klik di sini", "cicilan. Klik buat"). Jika nama merchant tidak tertulis di notifikasi, isi nama metode/bank singkat seperti "Kartu Debit Jago" atau "Transaksi Bank Jago".
+                   - OTP, kode verifikasi, kode tarik tunai tanpa kartu yang belum dipakai ("kode tarik tunai", "berlaku sampai", "jangan bagikan"), info login, atau transaksi GAGAL/dibatalkan/menunggu pembayaran (kecuali jika eksplisit menyebut potongan "Biaya saldo tidak mencukupi").
+                3. Jika notifikasi adalah TARIK TUNAI / PENARIKAN TUNAI ATM YANG SUDAH BERHASIL (mis. "Transaksi Tarik Tunai ATM Berhasil", "Penarikan tunai sebesar Rp200.000 berhasil"), WAJIB set "is_transaction": true, "tipe": "Pengeluaran", "kategori": "Transfer", "merchant": "Transfer ke Tunai", dan "akun" = nama bank/e-wallet sumbernya.
+                4. Hanya jika "is_transaction": true, isi detail transaksi dengan akurat (JANGAN pernah isi null untuk field string).
+                5. Untuk field "merchant": JANGAN pernah mengisi nomor call center/telepon (seperti "1500 746", "021-...", "14000"), tanda strip "-", atau potongan kalimat ajakan ("Klik di sini", "cicilan. Klik buat"). Jika nama merchant tidak tertulis di notifikasi, isi nama metode/bank singkat seperti "Kartu Debit Jago" atau "Transaksi Bank Jago".
 
                 Balas HANYA dengan JSON valid:
                 {
@@ -351,6 +352,7 @@ class GeminiClient(
                         - Pahami angka lisan/singkatan (contoh: "dua puluh lima ribu" = 25000, "25rb" = 25000, "50k" = 50000, "1,5 juta" = 1500000, "setengah juta" = 500000, "gocap" = 50000, "ceban" = 10000, "goban" = 50000).
                         - Jika menyebut "kemarin", pakai tanggal $yesterday; selain itu default $today.
                         - Pahami tipe ("Pemasukan" bila terima/gaji/dapat/bonus/pemasukan/refund/masuk, selain itu "Pengeluaran").
+                        - Jika pengguna menyebut tarik tunai / penarikan tunai / ambil uang di ATM dari suatu bank/e-wallet (mis. "tarik tunai 200rb dari Krom Bank"), set "tipe": "Pengeluaran", "kategori": "Transfer", "merchant": "Transfer ke Tunai", dan "akun" = nama bank/e-wallet sumbernya.
                         $categoryRule
                         - Akun/dompet jika disebut: "DANA", "GoPay", "OVO", "ShopeePay", "BCA", "Mandiri", "BRI", "BNI", "SeaBank", "Bank Jago", "Krom Bank", "Blu", "BSI", "Kartu Kredit", "Tunai", atau nama bank lain. Jika tidak disebut, isi "".
                         - Untuk "merchant", tulis nama toko/keperluan bersih tanpa kata "kategori ..." atau nama dompet.
@@ -379,16 +381,28 @@ class GeminiClient(
                 }.getOrNull()
 
                 if (aiRes != null && (aiRes.total > 0 || aiRes.merchant.isNotBlank())) {
-                    val isInc = aiRes.tipe.equals("Pemasukan", ignoreCase = true)
-                    val resolvedCat = VoiceCategoryMatcher.reconcileAiCategory(
-                        aiCategory = aiRes.kategori,
-                        spokenText = clean,
-                        customCategories = customCategories,
-                        isIncome = isInc
-                    )
+                    val isCashWd = VoiceCategoryMatcher.isCashWithdrawalSpeech(clean)
+                    val isInc = !isCashWd && aiRes.tipe.equals("Pemasukan", ignoreCase = true)
+                    val resolvedCat = if (isCashWd) {
+                        "Transfer"
+                    } else {
+                        VoiceCategoryMatcher.reconcileAiCategory(
+                            aiCategory = aiRes.kategori,
+                            spokenText = clean,
+                            customCategories = customCategories,
+                            isIncome = isInc
+                        )
+                    }
+                    val cleanAkun = aiRes.akun.trim().ifBlank {
+                        val walletHint = if (isCashWd) clean.replace(Regex("""\b(?:tarik|penarikan|ambil|narik)\s+tunai\b""", RegexOption.IGNORE_CASE), " ") else clean
+                        matchWalletFromText(walletHint, treatAnyNonBlankAsOtherWallet = false).orEmpty()
+                    }
                     return@withContext aiRes.copy(
                         tanggal = aiRes.tanggal.ifBlank { today },
-                        kategori = resolvedCat
+                        tipe = if (isCashWd) "Pengeluaran" else aiRes.tipe,
+                        kategori = resolvedCat,
+                        merchant = if (isCashWd && cleanAkun.isNotBlank() && !cleanAkun.equals("Tunai", true)) "Transfer ke Tunai" else aiRes.merchant,
+                        akun = cleanAkun
                     ) to true
                 }
             }
@@ -447,14 +461,29 @@ class GeminiClient(
                 throw IOException(friendlyGeminiError(code, text))
             }
             val res = extractParsedJson(text)
-            val isInc = res.tipe.equals("Pemasukan", ignoreCase = true)
-            val resolvedCat = VoiceCategoryMatcher.reconcileAiCategory(
-                aiCategory = res.kategori,
-                spokenText = "${res.merchant} ${res.deskripsi}",
-                customCategories = customCategories,
-                isIncome = isInc
+            val combinedVoice = "${res.merchant} ${res.deskripsi}"
+            val isCashWd = VoiceCategoryMatcher.isCashWithdrawalSpeech(combinedVoice)
+            val isInc = !isCashWd && res.tipe.equals("Pemasukan", ignoreCase = true)
+            val resolvedCat = if (isCashWd) {
+                "Transfer"
+            } else {
+                VoiceCategoryMatcher.reconcileAiCategory(
+                    aiCategory = res.kategori,
+                    spokenText = combinedVoice,
+                    customCategories = customCategories,
+                    isIncome = isInc
+                )
+            }
+            val cleanAkun = res.akun.trim().ifBlank {
+                val walletHint = if (isCashWd) combinedVoice.replace(Regex("""\b(?:tarik|penarikan|ambil|narik)\s+tunai\b""", RegexOption.IGNORE_CASE), " ") else combinedVoice
+                matchWalletFromText(walletHint, treatAnyNonBlankAsOtherWallet = false).orEmpty()
+            }
+            res.copy(
+                tipe = if (isCashWd) "Pengeluaran" else res.tipe,
+                kategori = resolvedCat,
+                merchant = if (isCashWd && cleanAkun.isNotBlank() && !cleanAkun.equals("Tunai", true)) "Transfer ke Tunai" else res.merchant,
+                akun = cleanAkun
             )
-            res.copy(kategori = resolvedCat)
         }
 
     private fun parseVoiceLocally(
@@ -466,30 +495,44 @@ class GeminiClient(
         val lower = rawText.lowercase()
         val parsed = ScreenTextExtractor.parseFinancialText(rawText)
         val spokenAmt = parseIndonesianAmount(lower) ?: parsed.amount ?: 0.0
-        val isIncome = lower.contains("gaji") ||
+        val isCashWd = VoiceCategoryMatcher.isCashWithdrawalSpeech(rawText)
+        val isIncome = !isCashWd && (lower.contains("gaji") ||
             lower.contains("terima") ||
             lower.contains("dapat") ||
             lower.contains("pemasukan") ||
             lower.contains("bonus") ||
             lower.contains("masuk") ||
             lower.contains("refund") ||
-            lower.contains("jual")
-        val tipe = if (isIncome) "Pemasukan" else (parsed.type?.display ?: "Pengeluaran")
+            lower.contains("jual"))
+        val tipe = if (isCashWd) "Pengeluaran" else if (isIncome) "Pemasukan" else (parsed.type?.display ?: "Pengeluaran")
         val tanggal = if (lower.contains("kemarin")) yesterday else today
-        val wallet = matchWalletFromText(rawText, treatAnyNonBlankAsOtherWallet = false).orEmpty()
-        val matchedCategory = VoiceCategoryMatcher.matchCategoryFromSpeech(
-            spokenText = rawText,
-            customCategories = customCategories,
-            isIncome = isIncome
-        )
+        val walletText = if (isCashWd) {
+            rawText.replace(Regex("""\b(?:tarik|penarikan|ambil|narik)\s+tunai\b""", RegexOption.IGNORE_CASE), " ")
+        } else {
+            rawText
+        }
+        val wallet = matchWalletFromText(walletText, treatAnyNonBlankAsOtherWallet = false).orEmpty()
+        val matchedCategory = if (isCashWd) {
+            "Transfer"
+        } else {
+            VoiceCategoryMatcher.matchCategoryFromSpeech(
+                spokenText = rawText,
+                customCategories = customCategories,
+                isIncome = isIncome
+            )
+        }
         val finalCategory = if (!matchedCategory.equals("Lainnya", true)) {
             matchedCategory
         } else {
             parsed.category.ifBlank { if (isIncome) "Gaji" else "Lainnya" }
         }
-        val merchantGuess = cleanVoiceMerchant(
-            VoiceCategoryMatcher.stripSpokenCategoryCue(rawText, finalCategory)
-        )
+        val merchantGuess = if (isCashWd && wallet.isNotBlank() && !wallet.equals("Tunai", true)) {
+            "Transfer ke Tunai"
+        } else {
+            cleanVoiceMerchant(
+                VoiceCategoryMatcher.stripSpokenCategoryCue(rawText, finalCategory)
+            )
+        }
         return ReceiptParseResult(
             merchant = merchantGuess.ifBlank { finalCategory },
             tanggal = tanggal,
