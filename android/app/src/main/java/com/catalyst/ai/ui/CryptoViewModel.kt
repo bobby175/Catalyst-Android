@@ -414,10 +414,26 @@ class CryptoViewModel(
         catatan: String,
         recordWalletTx: Boolean,
         akun: String,
+        manualPriceIdr: Double = 0.0,
         onDone: () -> Unit = {}
     ) {
         viewModelScope.launch {
-            val quote = _popularQuotes.value[meta.coinId.lowercase()]
+            val marketQuote = _popularQuotes.value[meta.coinId.lowercase()]
+            val effectiveQuote = if (marketQuote != null) {
+                marketQuote
+            } else if (manualPriceIdr > 0.0) {
+                CryptoMarketQuote(
+                    coinId = meta.coinId,
+                    symbol = meta.symbol,
+                    name = meta.name,
+                    priceIdr = manualPriceIdr,
+                    priceUsd = manualPriceIdr / _usdToIdr.value.coerceAtLeast(1.0),
+                    change24hPct = 0.0,
+                    source = "Manual"
+                )
+            } else {
+                null
+            }
             repo.recordBuy(
                 meta = meta,
                 buyQty = buyQty,
@@ -425,7 +441,7 @@ class CryptoViewModel(
                 catatan = catatan,
                 recordWalletTx = recordWalletTx,
                 akun = akun,
-                quote = quote
+                quote = effectiveQuote
             ).onSuccess { saved ->
                 _message.value = "Pembelian ${saved.symbol} tersimpan ✨"
                 refreshPrices(force = false)
