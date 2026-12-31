@@ -118,7 +118,8 @@ object Routes {
     const val AutoCapture = "auto-capture"
     const val BackendSettings = "backend-settings"
     const val Envelopes = "envelopes"
-    const val Crypto = "crypto"
+    const val Crypto = "crypto?mode={mode}"
+    fun crypto(mode: String = "crypto") = "crypto?mode=${android.net.Uri.encode(mode)}"
     const val CryptoDetail = "crypto-detail/{coinId}"
     fun cryptoDetail(coinId: String) = "crypto-detail/${android.net.Uri.encode(coinId)}"
     const val BankVault = "bank-vault?bank={bank}"
@@ -188,7 +189,8 @@ fun AppNavGraph(initialRoute: String = Routes.Main) {
             target == "debt_add" -> nav.navigate(Routes.debt(type = "HUTANG", openAdd = true))
             target == "vault" -> nav.navigate(Routes.bankVault())
             target.startsWith("vault:") -> nav.navigate(Routes.bankVault(bank = target.removePrefix("vault:")))
-            target == "crypto" -> nav.navigate(Routes.Crypto) { launchSingleTop = true }
+            target == "crypto" -> nav.navigate(Routes.crypto("crypto")) { launchSingleTop = true }
+            target == "non_crypto" -> nav.navigate(Routes.crypto("non_crypto")) { launchSingleTop = true }
             target.startsWith("crypto:") -> nav.navigate(Routes.cryptoDetail(target.removePrefix("crypto:")))
             target == "envelopes" -> nav.navigate(Routes.Envelopes) { launchSingleTop = true }
             target == "business" -> nav.navigate(Routes.business(openAdd = false)) { launchSingleTop = true }
@@ -231,7 +233,7 @@ fun AppNavGraph(initialRoute: String = Routes.Main) {
                 onOpenAutoCapture = { nav.navigate(Routes.AutoCapture) },
                 onOpenBackendSettings = { nav.navigate(Routes.BackendSettings) },
                 onOpenEnvelopes = { nav.navigate(Routes.Envelopes) },
-                onOpenCrypto = { nav.navigate(Routes.Crypto) },
+                onOpenCrypto = { mode -> nav.navigate(Routes.crypto(mode)) },
                 onOpenBankVault = { bank -> nav.navigate(Routes.bankVault(bank)) },
                 onOpenAiFinance = { nav.navigate(Routes.AiFinance) },
                 onOpenCreditCards = { nav.navigate(Routes.CreditCards) }
@@ -291,10 +293,15 @@ fun AppNavGraph(initialRoute: String = Routes.Main) {
                 onBack = { nav.popBackStack() }
             )
         }
-        composable(Routes.Crypto) {
+        composable(
+            Routes.Crypto,
+            arguments = listOf(navArgument("mode") { defaultValue = "crypto" })
+        ) { entry ->
+            val initialMode = com.catalyst.ai.network.InvestmentMarketMode.fromId(entry.arguments?.getString("mode"))
             val vm: CryptoViewModel = viewModel(factory = CryptoViewModel.factory(app.container, app))
             com.catalyst.ai.ui.screen.CryptoScreen(
                 vm = vm,
+                initialMode = initialMode,
                 onBack = { nav.popBackStack() },
                 onOpenDetail = { coinId -> nav.navigate(Routes.cryptoDetail(coinId)) }
             )
@@ -501,7 +508,7 @@ private fun MainTabsScreen(
     onOpenAutoCapture: () -> Unit,
     onOpenBackendSettings: () -> Unit,
     onOpenEnvelopes: () -> Unit,
-    onOpenCrypto: () -> Unit,
+    onOpenCrypto: (String) -> Unit,
     onOpenBankVault: (String) -> Unit,
     onOpenAiFinance: () -> Unit,
     onOpenCreditCards: () -> Unit
@@ -631,6 +638,7 @@ private fun MainTabsScreen(
                         onAddForAccount = onAddForAccount,
                         cryptoUi = cryptoUi,
                         onOpenCrypto = onOpenCrypto,
+                        onToggleTickerMode = { cryptoVm.toggleHomeTickerMode() },
                         onRefreshCrypto = { cryptoVm.refreshPrices(force = false) },
                         onOpenBankVault = onOpenBankVault
                     )

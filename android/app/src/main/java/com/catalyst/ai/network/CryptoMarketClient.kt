@@ -2,6 +2,9 @@ package com.catalyst.ai.network
 
 import android.util.Log
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -105,7 +108,7 @@ class CryptoMarketClient(
     ): MarketFetchResult = withContext(Dispatchers.IO) {
         val normalized = coins
             .map { it.first.trim().lowercase() to it.second.trim().uppercase() }
-            .filter { it.first.isNotBlank() }
+            .filter { it.first.isNotBlank() && !PopularNonCryptoCatalog.isNonCryptoId(it.first) }
             .distinctBy { it.first }
 
         val usdToIdr = runCatching { fxClient.fetchUsdToIdr().usdToIdr }
@@ -183,6 +186,9 @@ class CryptoMarketClient(
 
     suspend fun fetchPriceChart(coinId: String, days: String): List<CryptoChartPoint> = withContext(Dispatchers.IO) {
         val cleanId = coinId.trim().lowercase()
+        if (PopularNonCryptoCatalog.isNonCryptoId(cleanId)) {
+            return@withContext fetchNonCryptoPriceChart(cleanId, days)
+        }
         val key = "$cleanId|$days"
         val now = System.currentTimeMillis()
         chartCache[key]?.takeIf { now - it.first < CHART_CACHE_MS }?.let { return@withContext it.second }
@@ -195,6 +201,160 @@ class CryptoMarketClient(
             chartCache[key] = now to points
         }
         points
+    }
+
+    /**
+     * Ambil harga pasar live instrumen Non-Crypto (Emas/Perak per gram via CoinGecko PAXG/KAG
+     * + Saham IDX/AS/ETF via Yahoo Finance v8) 100% gratis tanpa API key.
+     */
+    suspend fun fetchNonCryptoMarketQuotes(
+        items: List<NonCryptoAssetMeta>,
+        forceRefresh: Boolean = false
+    ): MarketFetchResult = withContext(Dispatchers.IO) {
+        val uniqueItems = items
+            .filter { it.assetId.isNotBlank() && it.hasLiveMarketPrice }
+            .distinctBy { it.assetId.lowercase() }
+
+        val usdToIdr = runCatching { fxClient.fetchUsdToIdr().usdToIdr }
+            .getOrNull()?.takeIf { it > 0.0 }
+            ?.also { cachedUsdToIdr = it }
+            ?: cachedUsdToIdr
+
+        if (uniqueItems.isEmpty()) {
+            return@withContext MarketFetchResult(emptyMap(), usdToIdr, "Pasar")
+        }
+
+        val now = System.currentTimeMillis()
+        val merged = linkedMapOf<String, CryptoMarketQuote>()
+        val pending = mutableListOf<NonCryptoAssetMeta>()
+
+        for (meta in uniqueItems) {
+            val cached = if (!forceRefresh) {
+                quoteCache[meta.assetId]?.takeIf { now - it.first < QUOTE_CACHE_MS }?.second
+            } else null
+            if (cached != null) merged[meta.assetId] = cached else pending.add(meta)
+        }
+
+        // 1. Logam mulia (Emas & Perak) via CoinGecko PAXG/KAG (troy oz -> gram)
+        val metalItems = pending.filter { it.coingeckoMetalId.isNotBlank() }
+        if (metalItems.isNotEmpty()) {
+            val metalIds = metalItems.map { it.coingeckoMetalId }.distinct().joinToString(",")
+            runCatching {
+                val url = "https://api.coingecko.com/api/v3/coins/markets" +
+                    "?vs_currency=idr&ids=${URLEncoder.encode(metalIds, "UTF-8")}" +
+                    "&order=market_cap_desc&per_page=10&page=1&sparkline=true&price_change_percentage=24h"
+                parseCoinGeckoMarkets(json, executeGet(url), usdToIdr)
+            }.onSuccess { cgList ->
+                val byCgId = cgList.associateBy { it.coinId.lowercase() }
+                metalItems.forEach { meta ->
+                    val base = byCgId[meta.coingeckoMetalId.lowercase()] ?: return@forEach
+                    val gramIdr = PopularNonCryptoCatalog.computeMetalGramPriceIdr(base.priceIdr, meta.metalSpreadMultiplier)
+                    val gramHigh = PopularNonCryptoCatalog.computeMetalGramPriceIdr(base.high24hIdr, meta.metalSpreadMultiplier)
+                    val gramLow = PopularNonCryptoCatalog.computeMetalGramPriceIdr(base.low24hIdr, meta.metalSpreadMultiplier)
+                    val sparkGram = base.sparkline7d.map {
+                        PopularNonCryptoCatalog.computeMetalGramPriceIdr(it, meta.metalSpreadMultiplier)
+                    }
+                    val q = CryptoMarketQuote(
+                        coinId = meta.assetId,
+                        symbol = meta.symbol,
+                        name = meta.name,
+                        priceIdr = gramIdr,
+                        priceUsd = if (usdToIdr > 0.0) gramIdr / usdToIdr else 0.0,
+                        change24hPct = base.change24hPct,
+                        high24hIdr = gramHigh,
+                        low24hIdr = gramLow,
+                        sparkline7d = sparkGram,
+                        source = "Spot Emas"
+                    )
+                    merged[meta.assetId] = q
+                    quoteCache[meta.assetId] = now to q
+                }
+            }.onFailure { err ->
+                Log.w(LOG_TAG, "Metal quote error: ${err.message}")
+            }
+        }
+
+        // 2. Saham IDX, IHSG, Saham AS & ETF via Yahoo Finance v8 (paralel)
+        val yahooItems = pending.filter { it.yahooTicker.isNotBlank() }
+        if (yahooItems.isNotEmpty()) {
+            val fetchedYahoo = coroutineScope {
+                yahooItems.map { meta ->
+                    async(Dispatchers.IO) {
+                        runCatching {
+                            val enc = URLEncoder.encode(meta.yahooTicker, "UTF-8")
+                            val raw = executeYahooGet("https://query1.finance.yahoo.com/v8/finance/chart/$enc?interval=1d&range=5d")
+                            PopularNonCryptoCatalog.parseYahooChartQuote(json, raw, meta, usdToIdr)
+                        }.getOrNull()
+                    }
+                }.awaitAll().filterNotNull()
+            }
+            fetchedYahoo.forEach { q ->
+                merged[q.coinId] = q
+                quoteCache[q.coinId] = now to q
+            }
+        }
+
+        // Fallback ke cache lama untuk item yang gagal diambil
+        uniqueItems.forEach { meta ->
+            if (meta.assetId !in merged) {
+                quoteCache[meta.assetId]?.second?.let { merged[meta.assetId] = it }
+            }
+        }
+
+        val sources = merged.values.map { it.source }.distinct().joinToString(" · ")
+        MarketFetchResult(merged, usdToIdr, sources.ifBlank { "Yahoo Finance · Emas" })
+    }
+
+    private suspend fun fetchNonCryptoPriceChart(assetId: String, days: String): List<CryptoChartPoint> {
+        val meta = PopularNonCryptoCatalog.findMeta(assetId) ?: return emptyList()
+        if (!meta.hasLiveMarketPrice) return emptyList()
+        val key = "$assetId|$days"
+        val now = System.currentTimeMillis()
+        chartCache[key]?.takeIf { now - it.first < CHART_CACHE_MS }?.let { return it.second }
+
+        val usdToIdr = cachedUsdToIdr.takeIf { it > 0.0 } ?: DEFAULT_USD_IDR
+        val points = when {
+            meta.coingeckoMetalId.isNotBlank() -> {
+                val url = "https://api.coingecko.com/api/v3/coins/${URLEncoder.encode(meta.coingeckoMetalId, "UTF-8")}" +
+                    "/market_chart?vs_currency=idr&days=${URLEncoder.encode(days, "UTF-8")}"
+                parseCoinGeckoChartPoints(json, executeGet(url)).map { pt ->
+                    pt.copy(priceIdr = PopularNonCryptoCatalog.computeMetalGramPriceIdr(pt.priceIdr, meta.metalSpreadMultiplier))
+                }
+            }
+            meta.yahooTicker.isNotBlank() -> {
+                val (range, interval) = when (days) {
+                    "1" -> "1d" to "15m"
+                    "7" -> "5d" to "60m"
+                    "30" -> "1mo" to "1d"
+                    "90" -> "3mo" to "1d"
+                    else -> "1y" to "1wk"
+                }
+                val enc = URLEncoder.encode(meta.yahooTicker, "UTF-8")
+                val raw = executeYahooGet("https://query1.finance.yahoo.com/v8/finance/chart/$enc?range=$range&interval=$interval")
+                PopularNonCryptoCatalog.parseYahooChartPoints(json, raw, meta, usdToIdr)
+            }
+            else -> emptyList()
+        }
+        if (points.isNotEmpty()) {
+            chartCache[key] = now to points
+        }
+        return points
+    }
+
+    private fun executeYahooGet(url: String): String {
+        val req = Request.Builder()
+            .url(url)
+            .header("Accept", "application/json")
+            .header("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/126.0 Mobile Safari/537.36")
+            .get()
+            .build()
+        http.newCall(req).execute().use { resp ->
+            val text = resp.body?.string().orEmpty()
+            if (!resp.isSuccessful) {
+                throw IOException("Yahoo HTTP ${resp.code}")
+            }
+            return text
+        }
     }
 
     suspend fun searchCoins(query: String): List<CryptoCoinMeta> = withContext(Dispatchers.IO) {

@@ -6,6 +6,7 @@ import com.catalyst.ai.network.CryptoMarketClient
 import com.catalyst.ai.network.CryptoMarketQuote
 import com.catalyst.ai.network.MarketFetchResult
 import com.catalyst.ai.network.PopularCryptoCatalog
+import com.catalyst.ai.network.PopularNonCryptoCatalog
 import com.catalyst.ai.network.WebhookClient
 import com.catalyst.ai.util.nowHHmm
 import com.catalyst.ai.util.todayIso
@@ -218,6 +219,26 @@ class CryptoRepository(
         updated
     }
 
+    suspend fun updateManualPrice(
+        id: String,
+        currentPriceIdr: Double
+    ): Result<CryptoAssetEntity> = runCatching {
+        val current = dao.findById(id) ?: error("Aset tidak ditemukan")
+        require(currentPriceIdr > 0.0) { "Harga pasar harus lebih dari 0" }
+        val prev = current.lastPriceIdr.takeIf { it > 0.0 } ?: current.avgBuyPriceIdr
+        val changePct = if (prev > 0.0) ((currentPriceIdr - prev) / prev) * 100.0 else 0.0
+        val now = System.currentTimeMillis()
+        val updated = current.copy(
+            lastPriceIdr = currentPriceIdr,
+            change24hPct = changePct,
+            priceSource = "Manual",
+            priceUpdatedAt = now,
+            updatedAt = now
+        )
+        dao.upsert(updated)
+        updated
+    }
+
     suspend fun delete(id: String) {
         dao.delete(id)
         pendingUpload.remove(id)
@@ -228,14 +249,49 @@ class CryptoRepository(
 
     suspend fun refreshPrices(forceRefresh: Boolean = false): Result<MarketFetchResult> = runCatching {
         val saved = dao.getAll()
-        val requestCoins = (saved.map { it.coinId to it.symbol } + PopularCryptoCatalog.defaultStarterIds)
+        val savedCrypto = saved.filterNot { PopularNonCryptoCatalog.isNonCryptoId(it.coinId) }
+        val savedNonCryptoMetas = saved
+            .filter { PopularNonCryptoCatalog.isNonCryptoId(it.coinId) }
+            .mapNotNull { PopularNonCryptoCatalog.findMeta(it.coinId, it.symbol) }
+
+        val requestCoins = (savedCrypto.map { it.coinId to it.symbol } + PopularCryptoCatalog.defaultStarterIds)
             .distinctBy { it.first.lowercase() }
-        val fetched = marketClient.fetchMarketQuotes(requestCoins, forceRefresh = forceRefresh)
+        val requestNonCrypto = (savedNonCryptoMetas + PopularNonCryptoCatalog.defaultLiveStarters)
+            .distinctBy { it.assetId.lowercase() }
+
+        val cryptoRes = runCatching {
+            marketClient.fetchMarketQuotes(requestCoins, forceRefresh = forceRefresh)
+        }
+        val nonCryptoRes = runCatching {
+            marketClient.fetchNonCryptoMarketQuotes(requestNonCrypto, forceRefresh = forceRefresh)
+        }
+
+        val combinedQuotes = linkedMapOf<String, CryptoMarketQuote>()
+        cryptoRes.getOrNull()?.quotes?.let { combinedQuotes.putAll(it) }
+        nonCryptoRes.getOrNull()?.quotes?.let { combinedQuotes.putAll(it) }
+
+        if (combinedQuotes.isEmpty() && cryptoRes.isFailure) {
+            throw cryptoRes.exceptionOrNull()!!
+        }
+
+        val usdToIdr = cryptoRes.getOrNull()?.usdToIdr
+            ?: nonCryptoRes.getOrNull()?.usdToIdr
+            ?: 16_000.0
+        val combinedSource = listOfNotNull(
+            cryptoRes.getOrNull()?.source?.takeIf { it.isNotBlank() },
+            nonCryptoRes.getOrNull()?.source?.takeIf { it.isNotBlank() }
+        ).distinct().joinToString(" · ").ifBlank { "CoinGecko" }
+
+        val fetched = MarketFetchResult(
+            quotes = combinedQuotes,
+            usdToIdr = usdToIdr,
+            source = combinedSource
+        )
         val now = System.currentTimeMillis()
 
         if (saved.isNotEmpty()) {
             val updatedList = saved.mapNotNull { asset ->
-                val q = fetched.quotes[asset.coinId] ?: return@mapNotNull null
+                val q = fetched.quotes[asset.coinId.lowercase()] ?: fetched.quotes[asset.coinId] ?: return@mapNotNull null
                 asset.copy(
                     symbol = q.symbol.ifBlank { asset.symbol },
                     name = q.name.ifBlank { asset.name },

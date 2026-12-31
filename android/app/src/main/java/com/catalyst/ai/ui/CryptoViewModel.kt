@@ -12,7 +12,10 @@ import com.catalyst.ai.network.CryptoChartPoint
 import com.catalyst.ai.network.CryptoCoinMeta
 import com.catalyst.ai.network.CryptoMarketClient
 import com.catalyst.ai.network.CryptoMarketQuote
+import com.catalyst.ai.network.InvestmentMarketMode
+import com.catalyst.ai.network.NonCryptoCategory
 import com.catalyst.ai.network.PopularCryptoCatalog
+import com.catalyst.ai.network.PopularNonCryptoCatalog
 import com.catalyst.ai.worker.CryptoAlertWorker
 import com.catalyst.ai.worker.Scheduler
 import kotlinx.coroutines.Job
@@ -28,10 +31,28 @@ enum class CryptoCurrencyDisplay(val code: String) { IDR("IDR"), USD("USD") }
 enum class CryptoHubTab(val label: String) { PORTFOLIO("Portofolio"), WATCHLIST("Watchlist") }
 
 data class CryptoUiState(
+    val marketMode: InvestmentMarketMode = InvestmentMarketMode.CRYPTO,
+    val nonCryptoCategory: NonCryptoCategory = NonCryptoCategory.ALL,
+    val homeTickerMode: InvestmentMarketMode = InvestmentMarketMode.CRYPTO,
     val allCoins: List<CryptoAssetEntity> = emptyList(),
     val holdings: List<CryptoAssetEntity> = emptyList(),
     val watchlist: List<CryptoAssetEntity> = emptyList(),
     val popularPreview: List<CryptoMarketQuote> = emptyList(),
+    val cryptoAllCoins: List<CryptoAssetEntity> = emptyList(),
+    val cryptoHoldingsCount: Int = 0,
+    val cryptoTotalAssetIdr: Double = 0.0,
+    val cryptoTotalCostIdr: Double = 0.0,
+    val cryptoTotalProfitIdr: Double = 0.0,
+    val cryptoTotalProfitPct: Double = 0.0,
+    val cryptoPopularPreview: List<CryptoMarketQuote> = emptyList(),
+    val nonCryptoAllAssets: List<CryptoAssetEntity> = emptyList(),
+    val nonCryptoHoldingsCount: Int = 0,
+    val nonCryptoTotalAssetIdr: Double = 0.0,
+    val nonCryptoTotalCostIdr: Double = 0.0,
+    val nonCryptoTotalProfitIdr: Double = 0.0,
+    val nonCryptoTotalProfitPct: Double = 0.0,
+    val nonCryptoPopularPreview: List<CryptoMarketQuote> = emptyList(),
+    val combinedTotalAssetIdr: Double = 0.0,
     val quotesByCoinId: Map<String, CryptoMarketQuote> = emptyMap(),
     val currency: CryptoCurrencyDisplay = CryptoCurrencyDisplay.IDR,
     val tab: CryptoHubTab = CryptoHubTab.PORTFOLIO,
@@ -64,6 +85,8 @@ class CryptoViewModel(
     private val settings: SettingsRepository
 ) : ViewModel() {
 
+    private val _marketMode = MutableStateFlow(InvestmentMarketMode.CRYPTO)
+    private val _nonCryptoCategory = MutableStateFlow(NonCryptoCategory.ALL)
     private val _currency = MutableStateFlow(CryptoCurrencyDisplay.IDR)
     private val _tab = MutableStateFlow(CryptoHubTab.PORTFOLIO)
     private val _query = MutableStateFlow("")
@@ -88,10 +111,13 @@ class CryptoViewModel(
     private val _chartLoading = MutableStateFlow(false)
 
     private data class PrefsTuple(
+        val marketMode: InvestmentMarketMode,
+        val nonCryptoCategory: NonCryptoCategory,
         val currency: CryptoCurrencyDisplay,
         val tab: CryptoHubTab,
         val query: String,
-        val hideBalance: Boolean
+        val hideBalance: Boolean,
+        val homeTickerMode: InvestmentMarketMode
     )
 
     private data class MarketTuple(
@@ -102,8 +128,18 @@ class CryptoViewModel(
         val error: String?
     )
 
-    private val prefsFlow = combine(_currency, _tab, _query, settings.settings) { cur, tab, q, cfg ->
-        PrefsTuple(cur, tab, q, cfg.hideBalance)
+    private val modeFlow = combine(_marketMode, _nonCryptoCategory) { mode, cat -> mode to cat }
+
+    private val prefsFlow = combine(modeFlow, _currency, _tab, _query, settings.settings) { modeCat, cur, tab, q, cfg ->
+        PrefsTuple(
+            marketMode = modeCat.first,
+            nonCryptoCategory = modeCat.second,
+            currency = cur,
+            tab = tab,
+            query = q,
+            hideBalance = cfg.hideBalance,
+            homeTickerMode = InvestmentMarketMode.fromId(cfg.homeTickerMode)
+        )
     }
 
     private val marketFlow = combine(_popularQuotes, _usdToIdr, _priceSource, _refreshing, _lastError) { quotes, fx, src, ref, err ->
@@ -122,37 +158,98 @@ class CryptoViewModel(
                 c.symbol.contains(q, ignoreCase = true) ||
                 c.coinId.contains(q, ignoreCase = true)
         }
-        val holdingsAll = all.filter { it.isHolding }
-        val holdings = holdingsAll.filter(matchFilter)
-        val watchlist = all.filter(matchFilter)
+        val cryptoAll = all.filterNot { PopularNonCryptoCatalog.isNonCryptoId(it.coinId) }
+        val nonCryptoAll = all.filter { PopularNonCryptoCatalog.isNonCryptoId(it.coinId) }
+
+        val nonCryptoCatFilter: (CryptoAssetEntity) -> Boolean = { c ->
+            prefs.nonCryptoCategory == NonCryptoCategory.ALL ||
+                PopularNonCryptoCatalog.categoryOf(c.coinId) == prefs.nonCryptoCategory
+        }
+
+        val cryptoHoldingsAll = cryptoAll.filter { it.isHolding }
+        val nonCryptoHoldingsAll = nonCryptoAll.filter { it.isHolding }
 
         val fx = mkt.usdToIdr.takeIf { it > 0.0 } ?: 16_000.0
-        val totalAssetIdr = holdingsAll.sumOf { it.currentValueIdr }
-        val totalAssetUsd = if (fx > 0.0) totalAssetIdr / fx else holdingsAll.sumOf { it.currentValueUsd }
-        val totalCostIdr = holdingsAll.sumOf { it.costBasisIdr }
+
+        val cryptoTotalAssetIdr = cryptoHoldingsAll.sumOf { it.currentValueIdr }
+        val cryptoTotalCostIdr = cryptoHoldingsAll.sumOf { it.costBasisIdr }
+        val cryptoTotalProfitIdr = if (cryptoTotalCostIdr > 0.0) cryptoTotalAssetIdr - cryptoTotalCostIdr else 0.0
+        val cryptoTotalProfitPct = if (cryptoTotalCostIdr > 0.0) (cryptoTotalProfitIdr / cryptoTotalCostIdr) * 100.0 else 0.0
+
+        val nonCryptoTotalAssetIdr = nonCryptoHoldingsAll.sumOf { it.currentValueIdr }
+        val nonCryptoTotalCostIdr = nonCryptoHoldingsAll.sumOf { it.costBasisIdr }
+        val nonCryptoTotalProfitIdr = if (nonCryptoTotalCostIdr > 0.0) nonCryptoTotalAssetIdr - nonCryptoTotalCostIdr else 0.0
+        val nonCryptoTotalProfitPct = if (nonCryptoTotalCostIdr > 0.0) (nonCryptoTotalProfitIdr / nonCryptoTotalCostIdr) * 100.0 else 0.0
+
+        val activeAll = if (prefs.marketMode == InvestmentMarketMode.CRYPTO) {
+            cryptoAll
+        } else {
+            nonCryptoAll.filter(nonCryptoCatFilter)
+        }
+        val activeHoldingsAll = if (prefs.marketMode == InvestmentMarketMode.CRYPTO) cryptoHoldingsAll else nonCryptoHoldingsAll
+        val holdings = activeAll.filter { it.isHolding }.filter(matchFilter)
+        val watchlist = activeAll.filter(matchFilter)
+
+        val totalAssetIdr = activeHoldingsAll.sumOf { it.currentValueIdr }
+        val totalAssetUsd = if (fx > 0.0) totalAssetIdr / fx else activeHoldingsAll.sumOf { it.currentValueUsd }
+        val totalCostIdr = activeHoldingsAll.sumOf { it.costBasisIdr }
         val hasCost = totalCostIdr > 0.0
         val totalProfitIdr = if (hasCost) totalAssetIdr - totalCostIdr else 0.0
         val totalProfitPct = if (hasCost) (totalProfitIdr / totalCostIdr) * 100.0 else 0.0
 
-        val totalPrev24hIdr = holdingsAll.sumOf { c ->
+        val totalPrev24hIdr = activeHoldingsAll.sumOf { c ->
             val denom = 1.0 + (c.change24hPct / 100.0)
             if (denom > 0.05) c.currentValueIdr / denom else c.currentValueIdr
         }
         val totalChange24hIdr = totalAssetIdr - totalPrev24hIdr
         val totalChange24hPct = if (totalPrev24hIdr > 0.0) (totalChange24hIdr / totalPrev24hIdr) * 100.0 else 0.0
 
-        val starters = PopularCryptoCatalog.defaultStarterIds.mapNotNull { (id, _) -> mkt.quotes[id] }
-        val preview = starters.ifEmpty { mkt.quotes.values.take(6) }.filter { quote ->
-            q.isBlank() ||
-                quote.name.contains(q, ignoreCase = true) ||
-                quote.symbol.contains(q, ignoreCase = true)
+        val cryptoStarters = PopularCryptoCatalog.defaultStarterIds.mapNotNull { (id, _) -> mkt.quotes[id] }
+            .ifEmpty { mkt.quotes.values.filterNot { PopularNonCryptoCatalog.isNonCryptoId(it.coinId) }.take(6) }
+        val nonCryptoStarters = PopularNonCryptoCatalog.defaultLiveStarters.mapNotNull { meta ->
+            mkt.quotes[meta.assetId]
+        }.ifEmpty { mkt.quotes.values.filter { PopularNonCryptoCatalog.isNonCryptoId(it.coinId) }.take(8) }
+
+        val activePreview = if (prefs.marketMode == InvestmentMarketMode.CRYPTO) {
+            cryptoStarters.filter { quote ->
+                q.isBlank() ||
+                    quote.name.contains(q, ignoreCase = true) ||
+                    quote.symbol.contains(q, ignoreCase = true)
+            }
+        } else {
+            nonCryptoStarters.filter { quote ->
+                val catOk = prefs.nonCryptoCategory == NonCryptoCategory.ALL ||
+                    PopularNonCryptoCatalog.categoryOf(quote.coinId) == prefs.nonCryptoCategory
+                val qOk = q.isBlank() ||
+                    quote.name.contains(q, ignoreCase = true) ||
+                    quote.symbol.contains(q, ignoreCase = true)
+                catOk && qOk
+            }
         }
 
         CryptoUiState(
-            allCoins = all,
+            marketMode = prefs.marketMode,
+            nonCryptoCategory = prefs.nonCryptoCategory,
+            homeTickerMode = prefs.homeTickerMode,
+            allCoins = activeAll,
             holdings = holdings,
             watchlist = watchlist,
-            popularPreview = preview,
+            popularPreview = activePreview,
+            cryptoAllCoins = cryptoAll,
+            cryptoHoldingsCount = cryptoHoldingsAll.size,
+            cryptoTotalAssetIdr = cryptoTotalAssetIdr,
+            cryptoTotalCostIdr = cryptoTotalCostIdr,
+            cryptoTotalProfitIdr = cryptoTotalProfitIdr,
+            cryptoTotalProfitPct = cryptoTotalProfitPct,
+            cryptoPopularPreview = cryptoStarters,
+            nonCryptoAllAssets = nonCryptoAll,
+            nonCryptoHoldingsCount = nonCryptoHoldingsAll.size,
+            nonCryptoTotalAssetIdr = nonCryptoTotalAssetIdr,
+            nonCryptoTotalCostIdr = nonCryptoTotalCostIdr,
+            nonCryptoTotalProfitIdr = nonCryptoTotalProfitIdr,
+            nonCryptoTotalProfitPct = nonCryptoTotalProfitPct,
+            nonCryptoPopularPreview = nonCryptoStarters,
+            combinedTotalAssetIdr = cryptoTotalAssetIdr + nonCryptoTotalAssetIdr,
             quotesByCoinId = mkt.quotes,
             currency = prefs.currency,
             tab = prefs.tab,
@@ -164,7 +261,8 @@ class CryptoViewModel(
             totalProfitPct = totalProfitPct,
             totalChange24hIdr = totalChange24hIdr,
             totalChange24hPct = totalChange24hPct,
-            priceSource = all.firstOrNull { it.priceSource.isNotBlank() }?.priceSource ?: mkt.source,
+            priceSource = activeAll.firstOrNull { it.priceSource.isNotBlank() }?.priceSource
+                ?: if (prefs.marketMode == InvestmentMarketMode.NON_CRYPTO) "Yahoo Finance · Emas" else mkt.source,
             usdToIdr = fx,
             hideBalance = prefs.hideBalance,
             refreshing = mkt.refreshing,
@@ -206,6 +304,43 @@ class CryptoViewModel(
 
     init {
         refreshPrices(force = false)
+    }
+
+    fun setMarketMode(mode: InvestmentMarketMode) {
+        _marketMode.value = mode
+        _query.value = ""
+    }
+
+    fun setNonCryptoCategory(category: NonCryptoCategory) {
+        _nonCryptoCategory.value = category
+    }
+
+    fun setHomeTickerMode(mode: InvestmentMarketMode) {
+        settings.setHomeTickerMode(mode.id)
+        _message.value = "Ticker Beranda diatur ke ${mode.label}"
+    }
+
+    fun toggleHomeTickerMode() {
+        val current = InvestmentMarketMode.fromId(settings.get().homeTickerMode)
+        val next = if (current == InvestmentMarketMode.CRYPTO) {
+            InvestmentMarketMode.NON_CRYPTO
+        } else {
+            InvestmentMarketMode.CRYPTO
+        }
+        settings.setHomeTickerMode(next.id)
+    }
+
+    fun updateManualPrice(id: String, currentPriceIdr: Double, onDone: () -> Unit = {}) {
+        viewModelScope.launch {
+            repo.updateManualPrice(id, currentPriceIdr)
+                .onSuccess { saved ->
+                    _message.value = "Harga pasar ${saved.symbol} diperbarui ✓"
+                    onDone()
+                }
+                .onFailure { err ->
+                    _message.value = "Gagal: ${err.message}"
+                }
+        }
     }
 
     fun toggleCurrency() {

@@ -110,7 +110,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.catalyst.ai.data.AccountBalance
 import com.catalyst.ai.data.TransactionEntity
+import com.catalyst.ai.network.InvestmentMarketMode
 import com.catalyst.ai.network.PopularCryptoCatalog
+import com.catalyst.ai.network.PopularNonCryptoCatalog
 import com.catalyst.ai.ui.AccountGroup
 import com.catalyst.ai.ui.AccountLogoBadge
 import com.catalyst.ai.ui.CatalystSnackbarHost
@@ -158,7 +160,8 @@ fun HomeScreen(
     onTransferFromAccount: (String) -> Unit = {},
     onAddForAccount: (String) -> Unit = {},
     cryptoUi: CryptoUiState? = null,
-    onOpenCrypto: () -> Unit = {},
+    onOpenCrypto: (String) -> Unit = {},
+    onToggleTickerMode: () -> Unit = {},
     onRefreshCrypto: () -> Unit = {},
     onOpenBankVault: (String) -> Unit = {}
 ) {
@@ -239,7 +242,8 @@ fun HomeScreen(
                 onSync = vm::retrySync,
                 onToggleHide = vm::toggleHideBalance,
                 cryptoUi = cryptoUi,
-                onOpenCrypto = onOpenCrypto
+                onOpenCrypto = onOpenCrypto,
+                onToggleTickerMode = onToggleTickerMode
             )
 
             // Bagian yang bisa di-scroll
@@ -564,7 +568,8 @@ private fun HeroBalance(
     onSync: () -> Unit,
     onToggleHide: () -> Unit,
     cryptoUi: CryptoUiState? = null,
-    onOpenCrypto: () -> Unit = {}
+    onOpenCrypto: (String) -> Unit = {},
+    onToggleTickerMode: () -> Unit = {}
 ) {
     val statusBars = WindowInsets.statusBars.asPaddingValues()
     val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
@@ -773,7 +778,8 @@ private fun HeroBalance(
                 Spacer(Modifier.height(8.dp))
                 HeroCryptoTicker(
                     cryptoUi = cryptoUi,
-                    onClick = onOpenCrypto
+                    onClick = { onOpenCrypto(cryptoUi.homeTickerMode.id) },
+                    onToggleMode = onToggleTickerMode
                 )
             }
         }
@@ -1268,33 +1274,47 @@ private data class HeroTickerCoin(
 @Composable
 private fun HeroCryptoTicker(
     cryptoUi: CryptoUiState,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    onToggleMode: () -> Unit = {}
 ) {
-    val items = remember(cryptoUi.allCoins, cryptoUi.popularPreview, cryptoUi.quotesByCoinId) {
+    val isNonCrypto = cryptoUi.homeTickerMode == InvestmentMarketMode.NON_CRYPTO
+    val items = remember(
+        cryptoUi.homeTickerMode,
+        cryptoUi.cryptoAllCoins,
+        cryptoUi.cryptoPopularPreview,
+        cryptoUi.nonCryptoAllAssets,
+        cryptoUi.nonCryptoPopularPreview,
+        cryptoUi.quotesByCoinId
+    ) {
         val seenIds = HashSet<String>()
         val result = ArrayList<HeroTickerCoin>()
-        cryptoUi.allCoins.forEach { c ->
+        val ownedList = if (isNonCrypto) cryptoUi.nonCryptoAllAssets else cryptoUi.cryptoAllCoins
+        val starterList = if (isNonCrypto) cryptoUi.nonCryptoPopularPreview else cryptoUi.cryptoPopularPreview
+
+        ownedList.forEach { c ->
             val q = cryptoUi.quotesByCoinId[c.coinId.lowercase()]
-            val price = if (c.lastPriceIdr > 0.0) c.lastPriceIdr else (q?.priceIdr ?: 0.0)
+            val price = if (c.lastPriceIdr > 0.0) c.lastPriceIdr else (q?.priceIdr ?: c.avgBuyPriceIdr)
             val pct = if (c.lastPriceIdr > 0.0) c.change24hPct else (q?.change24hPct ?: 0.0)
             val key = c.coinId.lowercase()
             if (price > 0.0 && seenIds.add(key)) {
                 result.add(HeroTickerCoin(c.coinId, c.symbol.uppercase(), price, pct))
             }
         }
-        cryptoUi.popularPreview.forEach { q ->
+        starterList.forEach { q ->
             val key = q.coinId.lowercase()
             if (q.priceIdr > 0.0 && seenIds.add(key)) {
                 result.add(HeroTickerCoin(q.coinId, q.symbol.uppercase(), q.priceIdr, q.change24hPct))
             }
         }
         if (result.size < 4) {
-            cryptoUi.quotesByCoinId.values.forEach { q ->
-                val key = q.coinId.lowercase()
-                if (q.priceIdr > 0.0 && seenIds.add(key)) {
-                    result.add(HeroTickerCoin(q.coinId, q.symbol.uppercase(), q.priceIdr, q.change24hPct))
+            cryptoUi.quotesByCoinId.values
+                .filter { PopularNonCryptoCatalog.isNonCryptoId(it.coinId) == isNonCrypto }
+                .forEach { q ->
+                    val key = q.coinId.lowercase()
+                    if (q.priceIdr > 0.0 && seenIds.add(key)) {
+                        result.add(HeroTickerCoin(q.coinId, q.symbol.uppercase(), q.priceIdr, q.change24hPct))
+                    }
                 }
-            }
         }
         result
     }
@@ -1302,15 +1322,29 @@ private fun HeroCryptoTicker(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(8.dp))
-            .clickable(onClick = onClick)
             .padding(vertical = 3.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Box(Modifier.weight(1f)) {
+        // Pemilih cepat Crypto / Non-Crypto tanpa container tambahan agar ukuran header tetap sama persis
+        Text(
+            text = if (isNonCrypto) "📈 ▾" else "₿ ▾",
+            color = Color.White.copy(alpha = 0.92f),
+            style = MaterialTheme.typography.labelMedium,
+            fontWeight = FontWeight.ExtraBold,
+            modifier = Modifier
+                .clip(RoundedCornerShape(6.dp))
+                .clickable(onClick = onToggleMode)
+                .padding(end = 6.dp)
+        )
+        Box(
+            modifier = Modifier
+                .weight(1f)
+                .clip(RoundedCornerShape(8.dp))
+                .clickable(onClick = onClick)
+        ) {
             if (items.isEmpty()) {
                 Text(
-                    text = "Memuat harga koin...",
+                    text = if (isNonCrypto) "Memuat harga emas & saham..." else "Memuat harga koin...",
                     color = Color.White.copy(alpha = 0.85f),
                     style = MaterialTheme.typography.labelSmall,
                     maxLines = 1,
@@ -1350,7 +1384,11 @@ private fun HeroCryptoTicker(
                         )
                         Spacer(Modifier.width(5.dp))
                         Text(
-                            text = formatDetailedTickerRupiah(coin.priceIdr),
+                            text = if (coin.coinId.equals("idx:ihsg", true)) {
+                                NumberFormat.getNumberInstance(Locale.forLanguageTag("id-ID")).format(coin.priceIdr.toLong())
+                            } else {
+                                formatDetailedTickerRupiah(coin.priceIdr)
+                            },
                             color = Color.White.copy(alpha = 0.96f),
                             style = MaterialTheme.typography.labelMedium,
                             fontWeight = FontWeight.SemiBold,
@@ -1377,15 +1415,19 @@ private fun HeroCryptoTicker(
         Spacer(Modifier.width(4.dp))
         Icon(
             imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
-            contentDescription = "Lihat detail koin",
+            contentDescription = if (isNonCrypto) "Lihat Investasi Non-Crypto" else "Lihat Crypto",
             tint = Color.White.copy(alpha = 0.9f),
-            modifier = Modifier.size(16.dp)
+            modifier = Modifier
+                .size(16.dp)
+                .clickable(onClick = onClick)
         )
     }
 }
 
 private fun heroCoinDotColor(coinId: String, symbol: String): Color =
-    when (coinId.lowercase()) {
+    if (PopularNonCryptoCatalog.isNonCryptoId(coinId)) {
+        Color(PopularNonCryptoCatalog.accentHexOf(coinId, symbol))
+    } else when (coinId.lowercase()) {
         "bitcoin" -> Color(0xFFFBBF24)
         "ethereum" -> Color(0xFFA5B4FC)
         "solana" -> Color(0xFF2DD4BF)

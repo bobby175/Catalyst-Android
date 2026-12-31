@@ -602,4 +602,54 @@ class BigUpdateV390Test {
             )
         )
     }
+
+    @Test
+    fun `PopularNonCryptoCatalog classifies IDs, computes gold gram price, parses Yahoo IDX and US quotes, and builds custom assets`() {
+        val cat = com.catalyst.ai.network.PopularNonCryptoCatalog
+        assertTrue(cat.isNonCryptoId("gold:xau_gram"))
+        assertTrue(cat.isNonCryptoId("idx:bbca"))
+        assertTrue(cat.isNonCryptoId("us:aapl"))
+        assertTrue(cat.isNonCryptoId("mf:rdpu"))
+        assertTrue(cat.isNonCryptoId("bond:sbn"))
+        assertTrue(cat.isNonCryptoId("nc:sucor"))
+        assertFalse(cat.isNonCryptoId("bitcoin"))
+        assertFalse(cat.isNonCryptoId("ethereum"))
+
+        assertEquals(com.catalyst.ai.network.InvestmentMarketMode.NON_CRYPTO, com.catalyst.ai.network.InvestmentMarketMode.fromId("non_crypto"))
+        assertEquals(com.catalyst.ai.network.InvestmentMarketMode.CRYPTO, com.catalyst.ai.network.InvestmentMarketMode.fromId("crypto"))
+        assertEquals(com.catalyst.ai.network.InvestmentMarketMode.CRYPTO, com.catalyst.ai.network.InvestmentMarketMode.fromId(null))
+
+        // Gold per troy oz -> gram IDR
+        val spotGram = cat.computeMetalGramPriceIdr(65_406_610.0, 1.0)
+        assertEquals(2_102_871.0, spotGram, 20.0)
+        val antamGram = cat.computeMetalGramPriceIdr(65_406_610.0, 1.035)
+        assertTrue(antamGram > spotGram)
+
+        // Yahoo Finance IDX (IDR) & US (USD -> IDR) parsing
+        val json = Json { ignoreUnknownKeys = true }
+        val bbcaMeta = cat.findMeta("idx:bbca")!!
+        val yahooIdxSample = """
+            {"chart":{"result":[{"meta":{"currency":"IDR","regularMarketPrice":6050.0,"previousClose":5975.0,"regularMarketDayHigh":6100.0,"regularMarketDayLow":5950.0},"timestamp":[1735500000,1735586400],"indicators":{"quote":[{"close":[5975.0,6050.0]}]}}]}}
+        """.trimIndent()
+        val bbcaQuote = cat.parseYahooChartQuote(json, yahooIdxSample, bbcaMeta, 16_000.0)
+        assertNotNull(bbcaQuote)
+        assertEquals(6050.0, bbcaQuote!!.priceIdr, 0.01)
+        assertTrue(bbcaQuote.change24hPct > 1.0)
+        assertEquals(2, cat.parseYahooChartPoints(json, yahooIdxSample, bbcaMeta, 16_000.0).size)
+
+        val aaplMeta = cat.findMeta("us:aapl")!!
+        val yahooUsSample = """
+            {"chart":{"result":[{"meta":{"currency":"USD","regularMarketPrice":250.0,"previousClose":240.0},"timestamp":[1735500000,1735586400],"indicators":{"quote":[{"close":[240.0,250.0]}]}}]}}
+        """.trimIndent()
+        val aaplQuote = cat.parseYahooChartQuote(json, yahooUsSample, aaplMeta, 16_000.0)
+        assertNotNull(aaplQuote)
+        assertEquals(4_000_000.0, aaplQuote!!.priceIdr, 0.01)
+        assertEquals(250.0, aaplQuote.priceUsd, 0.01)
+
+        // Custom asset builder auto-maps IDX ticker to .JK
+        val customIdx = cat.buildCustomAssetMeta("Bank BTN", "BBTN", com.catalyst.ai.network.NonCryptoCategory.IDX)
+        assertEquals("idx:bbtn", customIdx.assetId)
+        assertEquals("BBTN.JK", customIdx.yahooTicker)
+        assertEquals("lbr", customIdx.unit)
+    }
 }

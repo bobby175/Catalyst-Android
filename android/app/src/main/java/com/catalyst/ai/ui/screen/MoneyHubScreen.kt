@@ -62,6 +62,7 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.Surface
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -142,7 +143,7 @@ private val MONEY_SECTION_META = listOf(
     MoneySectionMeta("debt", "🤝", "Hutang & Piutang", "Cicilan & riwayat pembayaran"),
     MoneySectionMeta("credit", "💳", "Kartu Kredit & PayLater", "Limit terpakai, jatuh tempo & cicilan"),
     MoneySectionMeta("vault", "🏦", "Kantong Bank & Deposito", "Sub-kantong, bunga tgl 28 & deposito"),
-    MoneySectionMeta("crypto", "₿", "Pantau & Portofolio Crypto", "Harga live IDR/USD & profit"),
+    MoneySectionMeta("crypto", "📈", "Investasi & Crypto", "Crypto, Emas, Saham IDX/AS & Reksa Dana"),
     MoneySectionMeta("budget", "🧮", "Budget Bulanan", "Batas belanja per kategori"),
     MoneySectionMeta("goal", "🎯", "Goal Tabungan", "Target tabungan & progres"),
     MoneySectionMeta("recurring", "🔁", "Transaksi Berulang", "Jadwal rutin gaji & tagihan"),
@@ -168,7 +169,7 @@ fun MoneyHubScreen(
     onAddDebt: (String) -> Unit,
     onTabungGoal: (String) -> Unit,
     onOpenEnvelopes: () -> Unit = {},
-    onOpenCrypto: () -> Unit = {},
+    onOpenCrypto: (String) -> Unit = {},
     onOpenBankVault: (String) -> Unit = {},
     onOpenCreditCards: () -> Unit = {},
     onOpenAiFinance: () -> Unit = {}
@@ -538,68 +539,81 @@ fun MoneyHubScreen(
                 }
             }
 
-            // ---------- 1.5 Pantau & Portofolio Crypto ----------
+            // ---------- 1.5 Investasi (Crypto & Non-Crypto) ----------
             "crypto" -> item(key = "crypto-section") {
                 MoneySectionCard {
                     WebSectionHeader(
-                        title = "₿ Pantau & Portofolio Crypto",
-                        subtitle = "Harga live IDR/USD (CoinGecko · Indodax), modal beli & profit.",
+                        title = "📈 Investasi & Crypto",
+                        subtitle = "Portofolio Crypto, Emas, Saham IDX/AS, Reksa Dana & Obligasi.",
                         actionLabel = "Buka",
-                        onAction = onOpenCrypto
+                        onAction = { onOpenCrypto("crypto") }
                     )
                     Spacer(Modifier.height(10.dp))
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Column {
-                            Text(
-                                "Total Aset Crypto (${cryptoState.holdings.size} koin)",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                            Text(
-                                if (cryptoState.hideBalance) "Rp ••••••" else formatRupiah(cryptoState.totalAssetIdr),
-                                style = MaterialTheme.typography.titleMedium.copy(fontSize = 18.sp),
-                                fontWeight = FontWeight.Black,
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
+                        Surface(
+                            onClick = { onOpenCrypto("crypto") },
+                            modifier = Modifier.weight(1f),
+                            shape = RoundedCornerShape(14.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
+                        ) {
+                            Column(Modifier.padding(11.dp)) {
+                                Text(
+                                    "₿ Crypto (${cryptoState.cryptoHoldingsCount})",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                Spacer(Modifier.height(2.dp))
+                                Text(
+                                    if (cryptoState.hideBalance) "Rp ••••••" else formatRupiah(cryptoState.cryptoTotalAssetIdr),
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Black,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
                         }
-                        val pnlUp = cryptoState.totalProfitIdr >= 0.0
-                        if (cryptoState.totalCostIdr > 0.0) {
-                            Text(
-                                text = if (cryptoState.hideBalance) {
-                                    "••••"
-                                } else {
-                                    "${formatSignedRupiah(cryptoState.totalProfitIdr)} (${formatSignedPct(cryptoState.totalProfitPct)})"
-                                },
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = FontWeight.Bold,
-                                color = if (pnlUp) Emerald700 else Rose600
-                            )
-                        } else {
-                            Text(
-                                text = "${cryptoState.watchlist.size} watchlist ›",
-                                style = MaterialTheme.typography.labelLarge,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.primary
-                            )
+                        Surface(
+                            onClick = { onOpenCrypto("non_crypto") },
+                            modifier = Modifier.weight(1f),
+                            shape = RoundedCornerShape(14.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
+                        ) {
+                            Column(Modifier.padding(11.dp)) {
+                                Text(
+                                    "📈 Non-Crypto (${cryptoState.nonCryptoHoldingsCount})",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                Spacer(Modifier.height(2.dp))
+                                Text(
+                                    if (cryptoState.hideBalance) "Rp ••••••" else formatRupiah(cryptoState.nonCryptoTotalAssetIdr),
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Black,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
                         }
                     }
 
-                    val previewRows = cryptoState.allCoins.take(3)
+                    val previewRows = (cryptoState.cryptoAllCoins + cryptoState.nonCryptoAllAssets).take(3)
                     if (previewRows.isNotEmpty()) {
                         Spacer(Modifier.height(10.dp))
                         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             previewRows.forEach { coin ->
                                 val up = coin.change24hPct >= 0.0
+                                val isNc = com.catalyst.ai.network.PopularNonCryptoCatalog.isNonCryptoId(coin.coinId)
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .clip(RoundedCornerShape(12.dp))
                                         .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f))
-                                        .clickable(onClick = onOpenCrypto)
+                                        .clickable { onOpenCrypto(if (isNc) "non_crypto" else "crypto") }
                                         .padding(horizontal = 10.dp, vertical = 8.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
@@ -626,47 +640,27 @@ fun MoneyHubScreen(
                                 }
                             }
                         }
-                    } else if (cryptoState.popularPreview.isNotEmpty()) {
-                        Spacer(Modifier.height(10.dp))
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            cryptoState.popularPreview.take(3).forEach { q ->
-                                val up = q.change24hPct >= 0.0
-                                Column(
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .clip(RoundedCornerShape(12.dp))
-                                        .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f))
-                                        .clickable(onClick = onOpenCrypto)
-                                        .padding(8.dp)
-                                ) {
-                                    Text(q.symbol, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
-                                    Text(
-                                        formatRupiah(q.priceIdr),
-                                        style = MaterialTheme.typography.labelSmall,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                    Text(
-                                        formatSignedPct(q.change24hPct),
-                                        style = MaterialTheme.typography.labelSmall,
-                                        fontWeight = FontWeight.Bold,
-                                        color = if (up) Emerald700 else Rose600
-                                    )
-                                }
-                            }
-                        }
                     }
 
                     Spacer(Modifier.height(10.dp))
-                    OutlinedButton(
-                        onClick = onOpenCrypto,
+                    Row(
                         modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(14.dp)
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Text("Buka Pantau Crypto ›")
+                        OutlinedButton(
+                            onClick = { onOpenCrypto("crypto") },
+                            modifier = Modifier.weight(1f),
+                            shape = RoundedCornerShape(12.dp)
+                        ) {
+                            Text("₿ Crypto ›", maxLines = 1)
+                        }
+                        OutlinedButton(
+                            onClick = { onOpenCrypto("non_crypto") },
+                            modifier = Modifier.weight(1f),
+                            shape = RoundedCornerShape(12.dp)
+                        ) {
+                            Text("📈 Non-Crypto ›", maxLines = 1)
+                        }
                     }
                 }
             }

@@ -95,7 +95,11 @@ import com.catalyst.ai.data.CryptoAssetEntity
 import com.catalyst.ai.network.CryptoChartPoint
 import com.catalyst.ai.network.CryptoCoinMeta
 import com.catalyst.ai.network.CryptoMarketQuote
+import com.catalyst.ai.network.InvestmentMarketMode
+import com.catalyst.ai.network.NonCryptoAssetMeta
+import com.catalyst.ai.network.NonCryptoCategory
 import com.catalyst.ai.network.PopularCryptoCatalog
+import com.catalyst.ai.network.PopularNonCryptoCatalog
 import com.catalyst.ai.ui.CatalystSnackbarHost
 import com.catalyst.ai.ui.CryptoCurrencyDisplay
 import com.catalyst.ai.ui.CryptoHubTab
@@ -147,6 +151,7 @@ private fun marketLineColor(isUp: Boolean): Color {
 @Composable
 fun CryptoScreen(
     vm: CryptoViewModel,
+    initialMode: InvestmentMarketMode = InvestmentMarketMode.CRYPTO,
     onBack: () -> Unit,
     onOpenDetail: (String) -> Unit
 ) {
@@ -157,12 +162,18 @@ fun CryptoScreen(
     var buyMetaTarget by remember { mutableStateOf<CryptoCoinMeta?>(null) }
     var buyDefaultPrice by remember { mutableStateOf(0.0) }
 
+    LaunchedEffect(initialMode) {
+        vm.setMarketMode(initialMode)
+    }
+
     LaunchedEffect(message) {
         message?.let {
             snackbar.showSnackbar(it)
             vm.consumeMessage()
         }
     }
+
+    val isNonCrypto = state.marketMode == InvestmentMarketMode.NON_CRYPTO
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
@@ -188,8 +199,53 @@ fun CryptoScreen(
                 contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 6.dp, bottom = 36.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
+                item(key = "market-mode-switcher") {
+                    InvestmentMenuSwitcher(
+                        selected = state.marketMode,
+                        cryptoCount = state.cryptoHoldingsCount,
+                        nonCryptoCount = state.nonCryptoHoldingsCount,
+                        onSelect = vm::setMarketMode
+                    )
+                }
+
                 item(key = "portfolio-summary") {
                     CryptoPortfolioHeader(state = state)
+                }
+
+                item(key = "home-ticker-picker") {
+                    HomeTickerPreferenceBar(
+                        selected = state.homeTickerMode,
+                        onSelect = vm::setHomeTickerMode
+                    )
+                }
+
+                if (isNonCrypto) {
+                    item(key = "non-crypto-category-chips") {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            NonCryptoCategory.entries.forEach { cat ->
+                                val active = state.nonCryptoCategory == cat
+                                Surface(
+                                    onClick = { vm.setNonCryptoCategory(cat) },
+                                    shape = RoundedCornerShape(999.dp),
+                                    color = if (active) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                                    border = if (active) null else BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                                ) {
+                                    Text(
+                                        text = cat.label,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                                        color = if (active) MaterialTheme.colorScheme.surface else MaterialTheme.colorScheme.onSurface,
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
                 }
 
                 item(key = "tabs") {
@@ -210,14 +266,18 @@ fun CryptoScreen(
                         SoftSearchPill(
                             query = state.query,
                             onQueryChange = vm::setQuery,
-                            placeholder = "Cari koin (BTC, ETH, SOL...)",
+                            placeholder = if (isNonCrypto) {
+                                "Cari aset (EMAS, BBCA, AAPL, RDPU...)"
+                            } else {
+                                "Cari koin (BTC, ETH, SOL...)"
+                            },
                             showClear = state.query.isNotBlank(),
                             onClear = { vm.setQuery("") },
                             modifier = Modifier.weight(1f)
                         )
                         Button(
                             onClick = {
-                                vm.searchCoins("")
+                                if (!isNonCrypto) vm.searchCoins("")
                                 showAddSheet = true
                             },
                             modifier = Modifier.height(42.dp),
@@ -230,7 +290,11 @@ fun CryptoScreen(
                         ) {
                             Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(17.dp))
                             Spacer(Modifier.width(4.dp))
-                            Text("Koin", fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.labelLarge)
+                            Text(
+                                if (isNonCrypto) "Aset" else "Koin",
+                                fontWeight = FontWeight.SemiBold,
+                                style = MaterialTheme.typography.labelLarge
+                            )
                         }
                     }
                 }
@@ -279,21 +343,25 @@ fun CryptoScreen(
                                 )
                                 Spacer(Modifier.height(4.dp))
                                 Text(
-                                    text = "Tambahkan koin untuk memantau grafik real-time atau mencatat pembelian.",
+                                    text = if (isNonCrypto) {
+                                        "Tambahkan Emas, Saham IDX/AS, Reksa Dana, atau Obligasi untuk memantau harga & profit."
+                                    } else {
+                                        "Tambahkan koin untuk memantau grafik real-time atau mencatat pembelian."
+                                    },
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                                 Spacer(Modifier.height(12.dp))
                                 OutlinedButton(
                                     onClick = {
-                                        vm.searchCoins("")
+                                        if (!isNonCrypto) vm.searchCoins("")
                                         showAddSheet = true
                                     },
                                     shape = RoundedCornerShape(10.dp)
                                 ) {
                                     Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
                                     Spacer(Modifier.width(6.dp))
-                                    Text("Tambah Koin")
+                                    Text(if (isNonCrypto) "Tambah Aset Non-Crypto" else "Tambah Koin")
                                 }
                             }
                         }
@@ -302,7 +370,7 @@ fun CryptoScreen(
                     if (state.popularPreview.isNotEmpty()) {
                         item(key = "popular-header") {
                             Text(
-                                text = "PASAR POPULER",
+                                text = if (isNonCrypto) "PASAR NON-CRYPTO POPULER" else "PASAR POPULER",
                                 style = MaterialTheme.typography.labelSmall,
                                 fontWeight = FontWeight.Bold,
                                 letterSpacing = 0.8.sp,
@@ -311,12 +379,14 @@ fun CryptoScreen(
                             )
                         }
                         items(state.popularPreview, key = { "pop-${it.coinId}" }) { quote ->
-                            val meta = PopularCryptoCatalog.findMeta(quote.coinId, quote.symbol)
+                            val ncMeta = if (isNonCrypto) PopularNonCryptoCatalog.findMeta(quote.coinId, quote.symbol) else null
+                            val meta = ncMeta?.toCoinMeta()
+                                ?: PopularCryptoCatalog.findMeta(quote.coinId, quote.symbol)
                                 ?: CryptoCoinMeta(quote.coinId, quote.symbol, quote.name)
                             CryptoMarketPreviewRow(
                                 quote = quote,
                                 currency = state.currency,
-                                accentColor = Color(meta.accentHex),
+                                accentColor = Color(PopularNonCryptoCatalog.accentHexOf(quote.coinId, quote.symbol)),
                                 onOpen = { onOpenDetail(quote.coinId) },
                                 onWatch = { vm.addToWatchlist(meta) },
                                 onBuy = {
@@ -342,20 +412,49 @@ fun CryptoScreen(
     }
 
     if (showAddSheet) {
-        AddCryptoCoinSheet(
-            vm = vm,
-            existingCoinIds = state.allCoins.mapTo(HashSet()) { it.coinId.lowercase() },
-            onDismiss = { showAddSheet = false },
-            onAddWatchlist = { meta ->
-                vm.addToWatchlist(meta)
-                showAddSheet = false
-            },
-            onRecordBuy = { meta ->
-                showAddSheet = false
-                buyMetaTarget = meta
-                buyDefaultPrice = state.quotesByCoinId[meta.coinId.lowercase()]?.priceIdr ?: 0.0
-            }
-        )
+        if (isNonCrypto) {
+            AddNonCryptoAssetSheet(
+                existingIds = state.nonCryptoAllAssets.mapTo(HashSet()) { it.coinId.lowercase() },
+                quotesByCoinId = state.quotesByCoinId,
+                onDismiss = { showAddSheet = false },
+                onAddWatchlist = { ncMeta ->
+                    vm.addToWatchlist(ncMeta.toCoinMeta())
+                    showAddSheet = false
+                },
+                onRecordBuy = { ncMeta ->
+                    showAddSheet = false
+                    buyMetaTarget = ncMeta.toCoinMeta()
+                    buyDefaultPrice = state.quotesByCoinId[ncMeta.assetId.lowercase()]?.priceIdr ?: 0.0
+                },
+                onAddCustom = { ncMeta, qty, buyPrice, currentPrice, note ->
+                    showAddSheet = false
+                    if (qty > 0.0) {
+                        vm.recordBuy(ncMeta.toCoinMeta(), qty, buyPrice, note, false, "Lainnya") {
+                            if (currentPrice > 0.0 && currentPrice != buyPrice) {
+                                vm.refreshPrices(force = false)
+                            }
+                        }
+                    } else {
+                        vm.addToWatchlist(ncMeta.toCoinMeta())
+                    }
+                }
+            )
+        } else {
+            AddCryptoCoinSheet(
+                vm = vm,
+                existingCoinIds = state.cryptoAllCoins.mapTo(HashSet()) { it.coinId.lowercase() },
+                onDismiss = { showAddSheet = false },
+                onAddWatchlist = { meta ->
+                    vm.addToWatchlist(meta)
+                    showAddSheet = false
+                },
+                onRecordBuy = { meta ->
+                    showAddSheet = false
+                    buyMetaTarget = meta
+                    buyDefaultPrice = state.quotesByCoinId[meta.coinId.lowercase()]?.priceIdr ?: 0.0
+                }
+            )
+        }
     }
 
     buyMetaTarget?.let { meta ->
@@ -398,7 +497,7 @@ private fun CryptoCleanTopBar(
         }
         Spacer(Modifier.width(4.dp))
         Text(
-            text = "Crypto",
+            text = "Investasi",
             style = MaterialTheme.typography.titleLarge.copy(fontSize = 20.sp),
             fontWeight = FontWeight.Bold,
             modifier = Modifier.weight(1f)
@@ -471,8 +570,13 @@ private fun CryptoPortfolioHeader(state: CryptoUiState) {
     }
 
     Column(modifier = Modifier.fillMaxWidth()) {
+        val headerLabel = if (state.marketMode == InvestmentMarketMode.NON_CRYPTO) {
+            "TOTAL INVESTASI NON-CRYPTO"
+        } else {
+            "TOTAL PORTOFOLIO CRYPTO"
+        }
         Text(
-            text = "TOTAL PORTOFOLIO",
+            text = headerLabel,
             style = MaterialTheme.typography.labelSmall,
             letterSpacing = 0.9.sp,
             fontWeight = FontWeight.SemiBold,
@@ -622,8 +726,8 @@ private fun CryptoAssetRow(
     hideBalance: Boolean,
     onClick: () -> Unit
 ) {
-    val meta = PopularCryptoCatalog.findMeta(asset.coinId, asset.symbol)
-    val accent = Color(meta?.accentHex ?: 0xFF64748B)
+    val accent = Color(PopularNonCryptoCatalog.accentHexOf(asset.coinId, asset.symbol))
+    val unitLabel = PopularNonCryptoCatalog.unitOf(asset.coinId, asset.symbol)
     val isUp = asset.change24hPct >= 0.0
     val unitPriceUsd = asset.lastPriceUsd.takeIf { it > 0.0 } ?: (asset.lastPriceIdr / usdToIdr.coerceAtLeast(1.0))
 
@@ -703,8 +807,8 @@ private fun CryptoAssetRow(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = if (hideBalance) "•••• ${asset.symbol}"
-                        else "${formatCoinQty(asset.quantity)} ${asset.symbol} · Avg ${shortRupiahCompact(asset.avgBuyPriceIdr)}",
+                        text = if (hideBalance) "•••• $unitLabel"
+                        else "${formatCoinQty(asset.quantity)} $unitLabel · Avg ${shortRupiahCompact(asset.avgBuyPriceIdr)}",
                         style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
@@ -847,11 +951,15 @@ fun CryptoDetailScreen(
 
     val asset = detail.asset
     val quote = detail.quote
-    val meta = PopularCryptoCatalog.findMeta(coinId, asset?.symbol ?: quote?.symbol.orEmpty())
-    val accent = Color(meta?.accentHex ?: 0xFF64748B)
+    val isNonCrypto = PopularNonCryptoCatalog.isNonCryptoId(coinId)
+    val ncMeta = if (isNonCrypto) PopularNonCryptoCatalog.findMeta(coinId, asset?.symbol ?: quote?.symbol.orEmpty()) else null
+    val meta = ncMeta?.toCoinMeta() ?: PopularCryptoCatalog.findMeta(coinId, asset?.symbol ?: quote?.symbol.orEmpty())
+    val accent = Color(PopularNonCryptoCatalog.accentHexOf(coinId, asset?.symbol ?: quote?.symbol.orEmpty()))
     val symbol = asset?.symbol ?: quote?.symbol ?: meta?.symbol ?: coinId.uppercase()
+    val unitLabel = PopularNonCryptoCatalog.unitOf(coinId, symbol)
     val name = asset?.name ?: quote?.name ?: meta?.name ?: coinId
-    val livePriceIdr = asset?.lastPriceIdr?.takeIf { it > 0 } ?: quote?.priceIdr ?: 0.0
+    val livePriceIdr = asset?.lastPriceIdr?.takeIf { it > 0 } ?: quote?.priceIdr ?: asset?.avgBuyPriceIdr ?: 0.0
+    var showUpdatePriceDialog by remember { mutableStateOf(false) }
     val liveChange24h = asset?.change24hPct ?: quote?.change24hPct ?: 0.0
     val high24h = asset?.high24hIdr?.takeIf { it > 0 } ?: quote?.high24hIdr ?: livePriceIdr
     val low24h = asset?.low24hIdr?.takeIf { it > 0 } ?: quote?.low24hIdr ?: livePriceIdr
@@ -1166,7 +1274,7 @@ fun CryptoDetailScreen(
                             StatCell(
                                 modifier = Modifier.weight(1f),
                                 label = "Jumlah",
-                                value = "${formatCoinQty(qty)} $symbol"
+                                value = "${formatCoinQty(qty)} $unitLabel"
                             )
                             StatCell(
                                 modifier = Modifier.weight(1f),
@@ -1226,13 +1334,24 @@ fun CryptoDetailScreen(
                                 }
                             }
                         }
-                        if (asset != null && asset.isHolding) {
+                        if (asset != null && (asset.isHolding || isNonCrypto)) {
                             Spacer(Modifier.height(4.dp))
-                            TextButton(
-                                onClick = { showEditDialog = true },
-                                modifier = Modifier.align(Alignment.End)
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween
                             ) {
-                                Text("Edit jumlah / harga beli manual", style = MaterialTheme.typography.labelSmall)
+                                if (isNonCrypto) {
+                                    TextButton(onClick = { showUpdatePriceDialog = true }) {
+                                        Text("Update harga pasar", style = MaterialTheme.typography.labelSmall)
+                                    }
+                                } else {
+                                    Spacer(Modifier.width(1.dp))
+                                }
+                                if (asset.isHolding) {
+                                    TextButton(onClick = { showEditDialog = true }) {
+                                        Text("Edit jumlah / harga beli", style = MaterialTheme.typography.labelSmall)
+                                    }
+                                }
                             }
                         }
                     }
@@ -1376,6 +1495,45 @@ fun CryptoDetailScreen(
                     alertLowIdr = asset.alertLowIdr,
                     alertEnabled = asset.alertEnabled
                 ) { showEditDialog = false }
+            }
+        )
+    }
+
+    if (showUpdatePriceDialog && asset != null) {
+        var priceText by remember(asset.id, livePriceIdr) {
+            mutableStateOf(if (livePriceIdr > 0) livePriceIdr.toLong().toString() else "")
+        }
+        AlertDialog(
+            onDismissRequest = { showUpdatePriceDialog = false },
+            title = { Text("Perbarui Harga ${asset.symbol}") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        "Masukkan harga / NAV pasar terbaru per $unitLabel dalam Rupiah.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    OutlinedTextField(
+                        value = priceText,
+                        onValueChange = { priceText = it.filter { ch -> ch.isDigit() || ch == '.' || ch == ',' } },
+                        label = { Text("Harga Saat Ini (IDR)") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    val v = priceText.replace(",", ".").toDoubleOrNull() ?: 0.0
+                    if (v > 0.0) {
+                        vm.updateManualPrice(asset.id, v) { showUpdatePriceDialog = false }
+                    }
+                }) { Text("Simpan") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showUpdatePriceDialog = false }) { Text("Batal") }
             }
         )
     }
@@ -2007,5 +2165,378 @@ private fun shortRupiahCompact(value: Double): String {
         absVal >= 1_000_000 -> String.format(loc, "Rp %.1fjt", value / 1_000_000.0)
         absVal >= 1_000 -> String.format(loc, "Rp %.0frb", value / 1_000.0)
         else -> formatRupiah(value)
+    }
+}
+
+@Composable
+private fun InvestmentMenuSwitcher(
+    selected: InvestmentMarketMode,
+    cryptoCount: Int,
+    nonCryptoCount: Int,
+    onSelect: (InvestmentMarketMode) -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f))
+            .padding(4.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        listOf(
+            Triple(InvestmentMarketMode.CRYPTO, "₿ Crypto", cryptoCount),
+            Triple(InvestmentMarketMode.NON_CRYPTO, "📈 Non-Crypto", nonCryptoCount)
+        ).forEach { (mode, title, count) ->
+            val active = selected == mode
+            Surface(
+                onClick = { onSelect(mode) },
+                modifier = Modifier.weight(1f),
+                shape = RoundedCornerShape(11.dp),
+                color = if (active) MaterialTheme.colorScheme.surface else Color.Transparent,
+                shadowElevation = if (active) 1.dp else 0.dp
+            ) {
+                Row(
+                    modifier = Modifier.padding(vertical = 9.dp, horizontal = 8.dp),
+                    horizontalArrangement = Arrangement.Center,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = if (count > 0) "$title ($count)" else title,
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                        color = if (active) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun HomeTickerPreferenceBar(
+    selected: InvestmentMarketMode,
+    onSelect: (InvestmentMarketMode) -> Unit
+) {
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(12.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 7.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text(
+                text = "Tampil di Beranda",
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                listOf(
+                    InvestmentMarketMode.CRYPTO to "₿ Crypto",
+                    InvestmentMarketMode.NON_CRYPTO to "📈 Non-Crypto"
+                ).forEach { (mode, label) ->
+                    val active = selected == mode
+                    Surface(
+                        onClick = { onSelect(mode) },
+                        shape = RoundedCornerShape(999.dp),
+                        color = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surface,
+                        border = if (active) null else BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
+                    ) {
+                        Text(
+                            text = label,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = if (active) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun AddNonCryptoAssetSheet(
+    existingIds: Set<String>,
+    quotesByCoinId: Map<String, CryptoMarketQuote>,
+    onDismiss: () -> Unit,
+    onAddWatchlist: (NonCryptoAssetMeta) -> Unit,
+    onRecordBuy: (NonCryptoAssetMeta) -> Unit,
+    onAddCustom: (NonCryptoAssetMeta, Double, Double, Double, String) -> Unit
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    var search by remember { mutableStateOf("") }
+    var filterCat by remember { mutableStateOf(NonCryptoCategory.ALL) }
+    var showCustomForm by remember { mutableStateOf(false) }
+
+    var customName by remember { mutableStateOf("") }
+    var customSymbol by remember { mutableStateOf("") }
+    var customCategory by remember { mutableStateOf(NonCryptoCategory.MUTUAL_FUND) }
+    var customUnit by remember { mutableStateOf("unit") }
+    var customQty by remember { mutableStateOf("") }
+    var customBuyPrice by remember { mutableStateOf("") }
+    var customNote by remember { mutableStateOf("") }
+
+    val filtered = remember(search, filterCat) {
+        PopularNonCryptoCatalog.items.filter { item ->
+            val catOk = filterCat == NonCryptoCategory.ALL || item.category == filterCat
+            val q = search.trim()
+            val qOk = q.isBlank() ||
+                item.name.contains(q, ignoreCase = true) ||
+                item.symbol.contains(q, ignoreCase = true) ||
+                item.category.label.contains(q, ignoreCase = true)
+            catOk && qOk
+        }
+    }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = MaterialTheme.colorScheme.surface
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 18.dp, vertical = 4.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = if (showCustomForm) "Aset Non-Crypto Kustom" else "Tambah Investasi Non-Crypto",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold
+                )
+                TextButton(onClick = { showCustomForm = !showCustomForm }) {
+                    Text(if (showCustomForm) "Pilih Katalog" else "+ Kustom")
+                }
+            }
+
+            if (showCustomForm) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState())
+                        .padding(bottom = 24.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text(
+                        "Catat Reksa Dana, SBN, Saham IDX/AS lain, Emas Pegadaian, atau aset investasi apa pun.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        NonCryptoCategory.selectableCategories.forEach { cat ->
+                            val active = customCategory == cat
+                            Surface(
+                                onClick = {
+                                    customCategory = cat
+                                    customUnit = cat.defaultUnit
+                                },
+                                shape = RoundedCornerShape(999.dp),
+                                color = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f)
+                            ) {
+                                Text(
+                                    text = cat.label,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (active) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                )
+                            }
+                        }
+                    }
+                    OutlinedTextField(
+                        value = customName,
+                        onValueChange = { customName = it },
+                        label = { Text("Nama Instrumen (mis. Sucorinvest Money Market)") },
+                        singleLine = true,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(
+                            value = customSymbol,
+                            onValueChange = { customSymbol = it.uppercase().take(8) },
+                            label = { Text("Kode/Simbol") },
+                            placeholder = { Text("SMMF / BBTN") },
+                            singleLine = true,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.weight(1f)
+                        )
+                        OutlinedTextField(
+                            value = customUnit,
+                            onValueChange = { customUnit = it.take(10) },
+                            label = { Text("Satuan") },
+                            placeholder = { Text("unit / gr / lbr") },
+                            singleLine = true,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(
+                            value = customQty,
+                            onValueChange = { customQty = it.filter { ch -> ch.isDigit() || ch == '.' || ch == ',' } },
+                            label = { Text("Jumlah ($customUnit)") },
+                            placeholder = { Text("Opsional (0=Watchlist)") },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.weight(1f)
+                        )
+                        OutlinedTextField(
+                            value = customBuyPrice,
+                            onValueChange = { customBuyPrice = it.filter { ch -> ch.isDigit() } },
+                            label = { Text("Harga / Unit (IDR)") },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                    OutlinedTextField(
+                        value = customNote,
+                        onValueChange = { customNote = it },
+                        label = { Text("Catatan (opsional, mis. Bibit / Stockbit)") },
+                        singleLine = true,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Button(
+                        onClick = {
+                            if (customName.isNotBlank() || customSymbol.isNotBlank()) {
+                                val meta = PopularNonCryptoCatalog.buildCustomAssetMeta(
+                                    name = customName,
+                                    symbol = customSymbol,
+                                    category = customCategory,
+                                    unit = customUnit
+                                )
+                                val qty = customQty.replace(",", ".").toDoubleOrNull() ?: 0.0
+                                val price = customBuyPrice.toDoubleOrNull() ?: 0.0
+                                onAddCustom(meta, qty, price, price, customNote)
+                            }
+                        },
+                        enabled = customName.isNotBlank() || customSymbol.isNotBlank(),
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(12.dp)
+                    ) {
+                        Text("Simpan Aset Non-Crypto", fontWeight = FontWeight.Bold)
+                    }
+                }
+            } else {
+                SoftSearchPill(
+                    query = search,
+                    onQueryChange = { search = it },
+                    placeholder = "Cari Emas, BBCA, BBRI, AAPL, RDPU, SBN...",
+                    showClear = search.isNotBlank(),
+                    onClear = { search = "" },
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Spacer(Modifier.height(8.dp))
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    NonCryptoCategory.entries.filter { it != NonCryptoCategory.CUSTOM }.forEach { cat ->
+                        val active = filterCat == cat
+                        Surface(
+                            onClick = { filterCat = cat },
+                            shape = RoundedCornerShape(999.dp),
+                            color = if (active) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
+                        ) {
+                            Text(
+                                text = cat.label,
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                                color = if (active) MaterialTheme.colorScheme.surface else MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                            )
+                        }
+                    }
+                }
+                Spacer(Modifier.height(8.dp))
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(380.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    contentPadding = PaddingValues(bottom = 24.dp)
+                ) {
+                    items(filtered, key = { it.assetId }) { item ->
+                        val q = quotesByCoinId[item.assetId.lowercase()]
+                        val exists = item.assetId.lowercase() in existingIds
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                CoinBadgeCircle(symbol = item.symbol, accent = Color(item.accentHex), sizeDp = 34)
+                                Spacer(Modifier.width(10.dp))
+                                Column(Modifier.weight(1f)) {
+                                    Text(
+                                        "${item.symbol} · ${item.category.label}",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    Text(
+                                        item.name,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    if (q != null && q.priceIdr > 0) {
+                                        Text(
+                                            "${formatRupiah(q.priceIdr)} / ${item.unit}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = MaterialTheme.colorScheme.primary
+                                        )
+                                    }
+                                }
+                                if (!exists) {
+                                    IconButton(onClick = { onAddWatchlist(item) }, modifier = Modifier.size(34.dp)) {
+                                        Icon(Icons.Default.StarBorder, contentDescription = "Watchlist", tint = Amber500)
+                                    }
+                                }
+                                OutlinedButton(
+                                    onClick = { onRecordBuy(item) },
+                                    shape = RoundedCornerShape(10.dp),
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+                                ) {
+                                    Text("Beli", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 }

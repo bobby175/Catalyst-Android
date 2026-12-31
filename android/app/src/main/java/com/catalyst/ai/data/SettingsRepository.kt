@@ -103,7 +103,9 @@ data class AppSettings(
     val moneyOrder: List<String> = DEFAULT_MONEY_ORDER,
     val hiddenMoneySections: List<String> = emptyList(),
     val customCategories: List<CustomCategoryDto> = emptyList(),
-    val customBlockRules: List<CustomBlockRuleDto> = emptyList()
+    val customBlockRules: List<CustomBlockRuleDto> = emptyList(),
+    /** Pilihan ticker pasar berjalan di Beranda: "crypto" atau "non_crypto". */
+    val homeTickerMode: String = "crypto"
 ) {
     val isConfigured: Boolean get() = webhookUrl.isNotBlank() && webhookSecret.isNotBlank()
     val hasCustomEnvelopeBackend: Boolean
@@ -354,7 +356,8 @@ class SettingsRepository(context: Context) {
             moneyOrder = loadMoneyOrder(),
             hiddenMoneySections = loadHiddenMoneySections(),
             customCategories = customCats,
-            customBlockRules = loadCustomBlockRules()
+            customBlockRules = loadCustomBlockRules(),
+            homeTickerMode = prefs.getString(KEY_HOME_TICKER_MODE, "crypto").orEmpty().ifBlank { "crypto" }
         )
     }
 
@@ -367,6 +370,13 @@ class SettingsRepository(context: Context) {
     fun setHideBalance(hide: Boolean) {
         prefs.edit().putBoolean(KEY_HIDE_BALANCE, hide).apply()
         _settings.value = _settings.value.copy(hideBalance = hide)
+        onDisplayPrefChanged?.invoke()
+    }
+
+    fun setHomeTickerMode(mode: String) {
+        val clean = if (mode.trim().lowercase() == "non_crypto") "non_crypto" else "crypto"
+        prefs.edit().putString(KEY_HOME_TICKER_MODE, clean).apply()
+        _settings.value = _settings.value.copy(homeTickerMode = clean)
         onDisplayPrefChanged?.invoke()
     }
 
@@ -439,6 +449,7 @@ class SettingsRepository(context: Context) {
             .putString(KEY_MONEY_HIDDEN, normalizedHiddenMoney.joinToString("|"))
             .putString(KEY_CUSTOM_CATEGORIES, statsJson.encodeToString(normalizedCustomCats))
             .putString(KEY_CUSTOM_BLOCK_RULES, statsJson.encodeToString(normalizedCustomBlocks))
+            .putString(KEY_HOME_TICKER_MODE, if (restored.homeTickerMode == "non_crypto") "non_crypto" else "crypto")
             .apply()
         _settings.value = load()
         backendChanged = false
@@ -1026,5 +1037,6 @@ class SettingsRepository(context: Context) {
         private const val KEY_LAST_UPDATE_CHECK_AT = "last_update_check_at"
         private const val KEY_NOTIFIED_UPDATE_CODE = "notified_update_code"
         private const val KEY_DISMISSED_UPDATE_CODE = "dismissed_update_code"
+        private const val KEY_HOME_TICKER_MODE = "home_ticker_mode"
     }
 }
