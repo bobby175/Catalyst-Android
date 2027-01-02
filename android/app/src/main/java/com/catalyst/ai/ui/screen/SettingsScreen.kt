@@ -160,7 +160,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-private const val DASHBOARD_WEB_URL = "https://dashboard-catat-keuangan.vercel.app/"
+private const val DASHBOARD_WEB_URL = "https://www.catalist.cv/"
 
 private fun copyAssetCodeGs(ctx: Context): Boolean = runCatching {
     val code = ctx.assets.open("code.gs").bufferedReader().use { it.readText() }
@@ -487,7 +487,7 @@ fun SettingsScreen(
                             HorizontalDivider()
                             NavRow(
                                 title = "Buka Dashboard Web",
-                                subtitle = "dashboard-catat-keuangan.vercel.app",
+                                subtitle = "www.catalist.cv",
                                 icon = Icons.Default.Language,
                                 onClick = {
                                     val intent = Intent(Intent.ACTION_VIEW, DASHBOARD_WEB_URL.toUri())

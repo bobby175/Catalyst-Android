@@ -401,7 +401,11 @@ class AppUpdateDownloader(
             val out = mutableListOf(clean)
             val marker = "/downloads/"
             val idx = clean.indexOf(marker)
-            if (idx > 0 && clean.contains("dashboard-catat-keuangan.vercel.app", ignoreCase = true)) {
+            if (idx > 0 && (
+                    clean.contains("catalist.cv", ignoreCase = true) ||
+                        clean.contains("dashboard-catat-keuangan.vercel.app", ignoreCase = true)
+                    )
+            ) {
                 val fileName = clean.substring(idx + marker.length).substringBefore("?")
                 if (fileName.endsWith(".apk", ignoreCase = true)) {
                     out.add("https://raw.githubusercontent.com/bobby175/Dashboard/main/downloads/$fileName")

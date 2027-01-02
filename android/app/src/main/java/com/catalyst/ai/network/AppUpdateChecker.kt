@@ -113,7 +113,7 @@ class AppUpdateChecker(
         val MANIFEST_URLS = listOf(
             "https://raw.githubusercontent.com/bobby175/FileApk/main/Catalyst/version.json",
             "https://cdn.jsdelivr.net/gh/bobby175/FileApk@main/Catalyst/version.json",
-            "https://dashboard-catat-keuangan.vercel.app/version.json",
+            "https://www.catalist.cv/version.json",
             "https://raw.githubusercontent.com/bobby175/Dashboard/main/version.json"
         )
         const val MANIFEST_URL = "https://raw.githubusercontent.com/bobby175/FileApk/main/Catalyst/version.json"

@@ -112,6 +112,17 @@ class WalletSyncAndUpdateTest {
         assertFalse(AppUpdateDownloader.isValidApkHeader(byteArrayOf(0x50, 0x4B), 2))
 
         val urls = AppUpdateDownloader.candidateDownloadUrls(
+            "https://www.catalist.cv/downloads/Catalyst-v3.4.4-release.apk"
+        )
+        assertEquals(
+            listOf(
+                "https://www.catalist.cv/downloads/Catalyst-v3.4.4-release.apk",
+                "https://raw.githubusercontent.com/bobby175/Dashboard/main/downloads/Catalyst-v3.4.4-release.apk"
+            ),
+            urls
+        )
+
+        val legacyUrls = AppUpdateDownloader.candidateDownloadUrls(
             "https://dashboard-catat-keuangan.vercel.app/downloads/Catalyst-v3.4.4-release.apk"
         )
         assertEquals(
@@ -119,7 +130,7 @@ class WalletSyncAndUpdateTest {
                 "https://dashboard-catat-keuangan.vercel.app/downloads/Catalyst-v3.4.4-release.apk",
                 "https://raw.githubusercontent.com/bobby175/Dashboard/main/downloads/Catalyst-v3.4.4-release.apk"
             ),
-            urls
+            legacyUrls
         )
 
         val fileApkUrls = AppUpdateDownloader.candidateDownloadUrls(
